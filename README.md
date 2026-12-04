@@ -22,7 +22,7 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 ## Principles
 
 - **Single tab.** One page at a time. Links that try to open a new window load in the same view.
-- **Zero trace.** History, cookies, cache and forms live in RAM only and vanish on close. The only thing written to disk is your bookmarks, in a plain file, plus your finished downloads.
+- **Zero trace.** History, cookies, cache and forms live in RAM only and vanish on close. The only thing written to disk is your bookmarks, in a small local file, plus your finished downloads.
 - **Native blocking.** Ads and trackers are blocked in the network pipeline with EasyList and EasyPrivacy, through Brave's [`adblock`](https://github.com/brave/adblock-rust) crate. No extensions needed.
 - **One bar.** A single bar handles addresses, DuckDuckGo search and bookmarks. Type one letter and your bookmarks appear, brighter the better they match.
 - **Ultra minimal UI.** A rounded window with the logo and version, a Back arrow, the bar with a star to save the page, and a Reload arrow. Nothing else.
@@ -36,7 +36,7 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 | Ad blocking | EasyList, silent, no counter or menu |
 | Anti-tracking | EasyPrivacy, tracking parameters stripped from URLs (`utm_*`, `fbclid`, `gclid`...), third-party cookies blocked |
 | Search | DuckDuckGo |
-| Bookmarks | Star to save, fuzzy suggestions from the first letter, stored in a readable JSON file |
+| Bookmarks | Star to save, fuzzy suggestions from the first letter, stored in a compact versioned binary file (postcard) |
 | Downloads | Automatic resume after a network drop, small popup when done, unfinished files deleted on close |
 | Languages | French and English, following the OS language |
 | Theme | Dark |
