@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Veloquin logo" width="120">
+  <img src="assets/assetslogo.png" alt="Veloquin logo" width="120">
 </p>
 
 <h1 align="center">Veloquin</h1>
