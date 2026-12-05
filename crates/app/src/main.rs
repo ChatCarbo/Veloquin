@@ -747,7 +747,7 @@ impl WebViewDelegate for AppState {
         self.tabs.catch_popup(request, &self.window_context, target);
     }
 
-    /// Décision de Jérôme : un plantage du rendu recharge la page.
+    /// Décision de ChatCarbo : un plantage du rendu recharge la page.
     fn notify_crashed(&self, webview: WebView, reason: String, _backtrace: Option<String>) {
         log::error!("Le rendu a planté ({reason}), rechargement de la page.");
         webview.reload();
