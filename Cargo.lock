@@ -8165,7 +8165,6 @@ dependencies = [
 name = "veloquin"
 version = "0.0.1"
 dependencies = [
- "env_logger",
  "euclid",
  "log",
  "rustls",
