@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/adblock",
+    "crates/download",
+    "crates/ui",
+    "crates/platform",
+    "crates/app",
+]
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.88"
+license = "MPL-2.0"
+repository = "https://github.com/ChatCarbo/Veloquin"
+publish = false
+
+[workspace.dependencies]
+veloquin-core = { path = "crates/core" }
+veloquin-adblock = { path = "crates/adblock" }
+veloquin-download = { path = "crates/download" }
+veloquin-ui = { path = "crates/ui" }
+veloquin-platform = { path = "crates/platform" }
+
+# Servo, version figée par jalon (voir docs/servo-api.md).
+# Sans devtools (serveur TCP de débogage) ni multiprocess : le strict minimum.
+# "bundled" embarque les ressources (feuilles de style UA, etc.) et freetype.
+servo = { version = "=0.8.0", default-features = false, features = ["bundled", "clipboard", "js_jit"] }
+winit = "0.30.13"
+euclid = "0.22"
+url = "2.5"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "debuginfo"
+
+# Servo est très lent en opt-level 0 : on optimise les dépendances même en debug.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

@@ -1,0 +1,23 @@
+[package]
+name = "veloquin"
+description = "Navigateur minimaliste mono-onglet sur Servo."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "veloquin"
+path = "src/main.rs"
+
+[dependencies]
+veloquin-core.workspace = true
+veloquin-platform.workspace = true
+servo.workspace = true
+winit.workspace = true
+euclid.workspace = true
+url.workspace = true
+rustls.workspace = true
+log.workspace = true
+env_logger.workspace = true
