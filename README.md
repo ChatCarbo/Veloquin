@@ -90,4 +90,6 @@ veloquin/
 
 Veloquin's source code is licensed under the [Mozilla Public License 2.0](LICENSE), like Servo.
 
-The user interface uses [Slint](https://slint.dev) under its GPL 3.0 license. As a result, distributed Veloquin binaries are covered by the GPL 3.0. Every dependency must stay compatible with the GPL 3.0.
+The user interface uses [Slint](https://slint.dev) under its GPL 3.0 license. As a result, the original source code of this project is under the MPL 2.0, but the compiled and distributed binaries are subject to the terms of the [GNU GPL 3.0](LICENSE-GPLv3.txt), because they include GPL 3.0 components (Slint). Every binary archive ships `LICENSE` (MPL 2.0) and `LICENSE-GPLv3.txt` next to the executable, and every release page repeats this notice. Every dependency must stay compatible with the GPL 3.0.
+
+Veloquin is powered by the [Servo](https://servo.org) engine and uses the open-source [adblock-rust](https://github.com/brave/adblock-rust) filtering engine. It is not an official product of Brave or of the Linux Foundation; Servo and Brave are trademarks of their respective owners.
