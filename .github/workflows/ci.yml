@@ -1,9 +1,13 @@
 name: CI
 
+# Un changement qui ne touche que la doc ne relance pas le build Windows
+# (environ 1 à 2 h de quota Actions sur un dépôt privé).
 on:
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE*']
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE*']
   workflow_dispatch:
 
 # Un seul build à la fois par branche : un nouveau push annule le précédent.
