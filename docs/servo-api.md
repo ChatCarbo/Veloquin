@@ -71,7 +71,7 @@ embarqués), `clipboard`, `js_jit`. Désactivées volontairement : `devtools`
 | `shutdown()` du `WebView` fantôme | P3 | Pas de méthode. Un `WebView` est détruit quand sa dernière poignée est lâchée (`notify_closed`). | **À contourner** : lâcher la poignée + timeout + rechargement si blocage. |
 | Cache HTTP en RAM, taille bornée | P5 | Préférences `network_http_cache_size`, `network_http_cache_disabled` ; `NetworkManager::clear_cache()` | Existe (cache en mémoire). |
 | Cookies tiers bloqués | P5 | Aucune préférence trouvée ; `SiteDataManager` sait lister et effacer les cookies. | **À étudier** : `load_web_resource` ne peut pas retirer un en-tête `Cookie`. Patch Servo possible. |
-| User-Agent propre à Veloquin | P5 | Préférence `user_agent`, `UserAgentPlatform` | Existe |
+| User-Agent propre à Veloquin | P1 | Préférence `user_agent` | **Fait en P1** : Servo 0.8 annonce par défaut « rv:153.0 … Firefox/153.0 ». Veloquin envoie « Mozilla/5.0 (plateforme) Servo/0.8.0 Veloquin/version ». |
 | Anti-fingerprinting | après v1 | Rien dans l'API d'embedding | Fork nécessaire (décision fin P2) |
 
 ## Écritures disque repérées dans Servo 0.8.0 (pour P5)
