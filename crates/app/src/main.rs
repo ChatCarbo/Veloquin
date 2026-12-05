@@ -35,8 +35,6 @@ const APP_NAME: &str = "Veloquin";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> Result<(), Box<dyn Error>> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-
     // Servo utilise rustls : il faut choisir le fournisseur crypto une fois,
     // avant toute connexion.
     rustls::crypto::aws_lc_rs::default_provider()
@@ -45,7 +43,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let typed = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
     let start_url = veloquin_core::resolve(&typed);
-    log::info!("{APP_NAME} {VERSION}, page de départ : {start_url}");
 
     let event_loop = EventLoop::<WakerEvent>::with_user_event().build()?;
     let mut app = App::Initial {
@@ -109,6 +106,8 @@ impl AppState {
             .opts(opts)
             .event_loop_waker(Box::new(waker))
             .build();
+        // Installe le logger global (env_logger, lu dans RUST_LOG) : ne pas
+        // en installer un autre avant, sinon Servo panique.
         servo.setup_logging();
 
         Ok(Rc::new(Self {
@@ -262,6 +261,7 @@ impl ApplicationHandler<WakerEvent> for App {
         };
         match AppState::new(event_loop, waker.clone()) {
             Ok(state) => {
+                log::info!("{APP_NAME} {VERSION}, page de départ : {start_url}");
                 state.open(start_url.clone());
                 *self = App::Running(state);
             }
