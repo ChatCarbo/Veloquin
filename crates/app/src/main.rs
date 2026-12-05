@@ -58,6 +58,26 @@ const RESIZE_BORDER: f64 = 6.0;
 /// dizaines de Mo.
 const KEPT_PAGES: i64 = 2;
 
+/// Délai maximal entre deux clics pour un double-clic.
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// User-Agent propre à Veloquin (spec : aucune imitation d'un autre
+/// navigateur). Servo 0.8 annonce par défaut « rv:153.0 … Firefox/153.0 » :
+/// on le remplace. « Mozilla/5.0 » reste, c'est le préfixe commun à tous les
+/// navigateurs, sans lequel beaucoup de sites refusent de répondre.
+fn user_agent() -> String {
+    let platform = if cfg!(windows) {
+        "Windows NT 10.0; Win64; x64"
+    } else if cfg!(target_os = "android") {
+        "Android; Mobile"
+    } else if cfg!(target_arch = "aarch64") {
+        "X11; Linux aarch64"
+    } else {
+        "X11; Linux x86_64"
+    };
+    format!("Mozilla/5.0 ({platform}) Servo/0.8.0 Veloquin/{VERSION}")
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     // Servo utilise rustls : il faut choisir le fournisseur crypto une fois,
     // avant toute connexion.
@@ -113,6 +133,11 @@ struct AppState {
     /// Servo a une nouvelle image à peindre.
     page_dirty: Cell<bool>,
     exit_requested: Cell<bool>,
+    /// Dernier clic sur une zone vide de la rangée, pour le double-clic.
+    last_drag_press: Cell<Option<Instant>>,
+    /// Adresse tapée sans schéma et complétée en `https://` : repli en
+    /// `http://` si elle échoue (voir `veloquin_core::https_was_guessed`).
+    https_guess: RefCell<Option<Url>>,
     self_weak: RefCell<Weak<AppState>>,
 }
 
@@ -156,6 +181,7 @@ impl AppState {
         };
         let preferences = Preferences {
             session_history_max_length: KEPT_PAGES,
+            user_agent: user_agent(),
             ..Preferences::default()
         };
         let servo = ServoBuilder::default()
@@ -190,6 +216,8 @@ impl AppState {
             resize_edge: Cell::new(None),
             page_dirty: Cell::new(false),
             exit_requested: Cell::new(false),
+            last_drag_press: Cell::new(None),
+            https_guess: RefCell::new(None),
             self_weak: RefCell::new(Weak::new()),
         });
         *state.self_weak.borrow_mut() = Rc::downgrade(&state);
@@ -225,7 +253,10 @@ impl AppState {
         let weak = Rc::downgrade(self);
         ui.on_submit(move |text| {
             if let Some(state) = weak.upgrade() {
-                state.load(veloquin_core::resolve(&text));
+                let url = veloquin_core::resolve(&text);
+                *state.https_guess.borrow_mut() =
+                    veloquin_core::https_was_guessed(&text).then(|| url.clone());
+                state.load(url);
             }
         });
         let weak = Rc::downgrade(self);
@@ -359,6 +390,7 @@ impl AppState {
             log::error!("favoris non enregistrés : {error}");
         }
         if let Some(url) = url.and_then(|u| Url::parse(&u).ok()) {
+            self.https_guess.borrow_mut().take();
             self.load(url);
         }
     }
@@ -368,7 +400,15 @@ impl AppState {
     }
 
     fn start_drag(&self) {
-        if let Err(error) = self.window.drag_window() {
+        let now = Instant::now();
+        let double_click = self
+            .last_drag_press
+            .replace(Some(now))
+            .is_some_and(|last| now.duration_since(last) < DOUBLE_CLICK);
+        if double_click {
+            self.last_drag_press.set(None);
+            self.toggle_maximize();
+        } else if let Err(error) = self.window.drag_window() {
             log::debug!("déplacement de la fenêtre impossible : {error}");
         }
         // Le système garde le clic pendant le déplacement : Slint ne voit
@@ -634,9 +674,30 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// Pages d'erreur de Servo 0.8 (badcert.html, neterror.html), repérées
+    /// à leur titre : Servo ne prévient pas l'application d'un échec.
+    fn maybe_fall_back_to_http(&self, title: &str) {
+        if !matches!(title, "Certificate error" | "Error loading page") {
+            return;
+        }
+        let Some(guess) = self.https_guess.borrow_mut().take() else {
+            return;
+        };
+        let same_site = self
+            .current_url()
+            .is_some_and(|url| url.host_str() == guess.host_str());
+        if let (true, Some(fallback)) = (same_site, veloquin_core::http_fallback(&guess)) {
+            log::info!("{guess} a échoué en HTTPS, nouvel essai : {fallback}");
+            self.load(fallback);
+        }
+    }
+}
+
 impl OpenInPage for AppState {
     fn open_in_page(&self, url: Url) {
         self.tabs.popup_redirected();
+        self.https_guess.borrow_mut().take();
         self.load(url);
     }
 }
@@ -663,6 +724,7 @@ impl WebViewDelegate for AppState {
         } else {
             format!("{title} · {APP_NAME}")
         });
+        self.maybe_fall_back_to_http(&title);
         *self.page_title.borrow_mut() = title;
     }
 

@@ -11,5 +11,5 @@ pub mod address;
 pub mod bookmarks;
 pub mod fuzzy;
 
-pub use address::{HOME_URL, resolve};
+pub use address::{HOME_URL, http_fallback, https_was_guessed, resolve};
 pub use bookmarks::{Bookmark, BookmarkError, Bookmarks, Suggestion};

@@ -131,7 +131,9 @@ export component VeloquinUi inherits Window {
     callback minimize();
     callback toggle-maximize();
     callback close-window();
-    // Glisser la fenêtre depuis une zone vide de la rangée.
+    // Glisser la fenêtre depuis une zone vide de la rangée (un double-clic
+    // l'agrandit, détecté côté Rust : sous Windows, le déplacement avale le
+    // second clic).
     callback start-drag();
 
     public function focus-bar() {
@@ -156,7 +158,6 @@ export component VeloquinUi inherits Window {
                     root.start-drag();
                 }
             }
-            double-clicked => { root.toggle-maximize(); }
         }
     }
 
