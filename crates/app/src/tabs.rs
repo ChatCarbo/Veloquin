@@ -7,7 +7,7 @@
 //! `window.open()` et `target="_blank"` passent par
 //! `WebViewDelegate::request_create_new`, qui ne donne pas l'URL (voir
 //! docs/servo-api.md). Contournement : on crée un `WebView` auxiliaire
-//! invisible, minuscule, dont le délégué (`PopupCatcher`) refuse la
+//! caché, dont le délégué (`PopupCatcher`) refuse la
 //! première vraie navigation, en garde l'URL et la charge dans l'onglet
 //! unique. L'auxiliaire est ensuite lâché, ce qui le détruit.
 
@@ -15,11 +15,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use servo::{
-    CreateNewWebViewRequest, NavigationRequest, OffscreenRenderingContext, WebView,
-    WebViewDelegate, WindowRenderingContext,
+    CreateNewWebViewRequest, NavigationRequest, OffscreenRenderingContext, WebView, WebViewDelegate,
 };
 use url::Url;
-use winit::dpi::PhysicalSize;
 
 /// Ce que l'onglet unique doit faire d'une URL attrapée.
 pub trait OpenInPage {
@@ -34,8 +32,6 @@ pub struct TabManager {
     popup: RefCell<Option<WebView>>,
     /// L'auxiliaire a rendu son URL : le lâcher au prochain tour.
     popup_done: Cell<bool>,
-    /// Contexte de rendu 1 × 1 des auxiliaires, créé au premier besoin.
-    popup_context: RefCell<Option<Rc<OffscreenRenderingContext>>>,
 }
 
 impl TabManager {
@@ -51,16 +47,14 @@ impl TabManager {
     pub fn catch_popup(
         &self,
         request: CreateNewWebViewRequest,
-        window_context: &Rc<WindowRenderingContext>,
+        page_context: &Rc<OffscreenRenderingContext>,
         target: Weak<dyn OpenInPage>,
     ) {
-        let context = self
-            .popup_context
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                Rc::new(window_context.offscreen_context(PhysicalSize::new(1, 1)))
-            })
-            .clone();
+        // Même contexte de rendu que la page : un contexte à part créerait
+        // une seconde instance WebRender (shaders, mémoire) pour un
+        // `WebView` qui ne sera jamais affiché.
+        log::info!("nouvelle fenêtre demandée par la page");
+        let context = page_context.clone();
         let webview = request
             .builder(context)
             .delegate(Rc::new(PopupCatcher { target }))
@@ -88,7 +82,6 @@ impl TabManager {
     pub fn close_all(&self) {
         self.popup.borrow_mut().take();
         self.page.borrow_mut().take();
-        self.popup_context.borrow_mut().take();
     }
 }
 

@@ -79,6 +79,9 @@ fn user_agent() -> String {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    veloquin_platform::crash_dialog::attach_console_for_logs();
+    veloquin_platform::crash_dialog::install(APP_NAME, VERSION);
+
     // Servo utilise rustls : il faut choisir le fournisseur crypto une fois,
     // avant toute connexion.
     rustls::crypto::aws_lc_rs::default_provider()
@@ -743,7 +746,7 @@ impl WebViewDelegate for AppState {
     /// Onglet unique : `window.open()` et `target="_blank"` s'ouvrent ici.
     fn request_create_new(&self, _parent: WebView, request: CreateNewWebViewRequest) {
         let target: Weak<dyn OpenInPage> = self.self_weak.borrow().clone();
-        self.tabs.catch_popup(request, &self.window_context, target);
+        self.tabs.catch_popup(request, &self.page_context, target);
     }
 
     /// Décision de ChatCarbo : un plantage du rendu recharge la page.
