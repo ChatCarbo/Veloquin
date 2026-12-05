@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Un seul build à la fois par branche : un nouveau push annule le précédent.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # Rapide (quelques minutes) : formatage et tests de la logique sans Servo.
+  checks:
+    name: Format et tests rapides
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (lue dans rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Formatage
+        run: cargo fmt --all --check
+      - name: Tests de veloquin-core
+        run: cargo test -p veloquin-core
+
+  # Lent (environ 1 h la première fois, moins avec le cache) : build complet
+  # avec Servo, tests, et binaire veloquin.exe téléchargeable.
+  windows:
+    name: Build Windows x86_64
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      # Chemin court : Servo a des chemins de fichiers très longs.
+      CARGO_TARGET_DIR: C:\t
+    steps:
+      - name: Chemins longs pour git
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - name: uv (Python pour la génération des bindings WebIDL de Servo)
+        uses: astral-sh/setup-uv@v6
+      - name: LLVM, CMake et Ninja
+        shell: pwsh
+        run: |
+          choco install ninja -y --no-progress
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Versions des outils
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          clang --version
+          cmake --version
+          ninja --version
+          uv --version
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> C:\\t"
+      - name: Build (release)
+        run: cargo build --release --locked -p veloquin
+      - name: Tests
+        run: cargo test --release --locked --workspace
+      - name: Binaire
+        uses: actions/upload-artifact@v4
+        with:
+          name: veloquin-windows-x86_64
+          path: C:\t\release\veloquin.exe
+          retention-days: 14
