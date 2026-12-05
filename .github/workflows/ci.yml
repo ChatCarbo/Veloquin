@@ -68,13 +68,16 @@ jobs:
         run: cargo build --release --locked -p veloquin
       - name: Tests
         run: cargo test --release --locked --workspace
+      # Le binaire est sous GPL 3.0 (Slint) : on joint les deux textes de
+      # licence, à côté de l'exécutable, dans un même dossier.
+      - name: Paquet (exe + licences)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\t\dist | Out-Null
+          Copy-Item C:\t\release\veloquin.exe, LICENSE, LICENSE-GPLv3.txt C:\t\dist
       - name: Binaire
         uses: actions/upload-artifact@v4
         with:
           name: veloquin-windows-x86_64
-          # Le binaire est sous GPL 3.0 (Slint) : on joint les deux textes.
-          path: |
-            C:\t\release\veloquin.exe
-            LICENSE
-            LICENSE-GPLv3.txt
+          path: C:\t\dist
           retention-days: 14
