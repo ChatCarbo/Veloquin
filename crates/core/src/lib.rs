@@ -10,6 +10,8 @@
 pub mod address;
 pub mod bookmarks;
 pub mod fuzzy;
+pub mod zoom;
 
 pub use address::{HOME_URL, http_fallback, https_was_guessed, resolve};
 pub use bookmarks::{Bookmark, BookmarkError, Bookmarks, Suggestion};
+pub use zoom::{zoom_in, zoom_out, zoom_percent};

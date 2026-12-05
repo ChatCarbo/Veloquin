@@ -37,3 +37,15 @@ msgstr "Réduire"
 msgctxt "VeloquinUi"
 msgid "Close"
 msgstr "Fermer"
+
+msgctxt "VeloquinUi"
+msgid "Zoom out"
+msgstr "Réduire la taille du texte"
+
+msgctxt "VeloquinUi"
+msgid "Zoom in"
+msgstr "Agrandir la taille du texte"
+
+msgctxt "VeloquinUi"
+msgid "Reset zoom"
+msgstr "Taille normale"
