@@ -27,7 +27,7 @@ use std::time::Instant;
 use euclid::Scale;
 use servo::{
     CreateNewWebViewRequest, Cursor, OffscreenRenderingContext, Opts, Preferences,
-    RenderingContext, Servo, ServoBuilder, Theme, WebView, WebViewBuilder, WebViewDelegate,
+    RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder, WebViewDelegate,
     WindowRenderingContext,
 };
 use url::Url;
@@ -283,7 +283,6 @@ impl AppState {
             .hidpi_scale_factor(Scale::new(self.window.scale_factor() as f32))
             .delegate(self.clone())
             .build();
-        webview.notify_theme_change(Theme::Dark);
         self.tabs.set_page(webview.clone());
         self.show_url(&url);
         if focus_bar {

@@ -24,7 +24,7 @@ embarqués), `clipboard`, `js_jit`. Désactivées volontairement : `devtools`
 | Titre, curseur | `notify_page_title_changed`, `notify_cursor_changed` | Existe |
 | Précédent / Recharger | `can_go_back`, `go_back`, `go_forward`, `reload` | Existe |
 | Plantage du rendu | `notify_crashed`, on recharge (décision de ChatCarbo) | Existe |
-| Mode sombre | `WebView::notify_theme_change(Theme::Dark)` | Existe |
+| Mode sombre | `WebView::notify_theme_change(Theme::Dark)` | Existe. **Retiré en P1** à la demande de ChatCarbo : forcé, il donnait du texte gris clair sur fond blanc dans les pages sans couleurs propres. Les pages gardent leurs couleurs. |
 | Aucun fichier de config | `Opts { config_dir: None, temporary_storage: false, .. }` | Existe. Sans `config_dir`, cookies, HSTS et cache d'authentification ne sont jamais lus ni écrits sur disque, et le cache HTTP reste en RAM. |
 
 ## Utilisé en P1
