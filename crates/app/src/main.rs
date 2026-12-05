@@ -197,6 +197,11 @@ impl AppState {
             user_agent: user_agent(),
             network_http_disk_cache: cache::prepare(),
             network_http_disk_cache_size: cache::MAX_SIZE,
+            // WebRTC peut révéler l'adresse IP locale (STUN). Déjà coupé par
+            // défaut dans Servo 0.8 : on le verrouille pour qu'une montée de
+            // version ne l'active pas en silence.
+            dom_webrtc_enabled: false,
+            dom_webrtc_transceiver_enabled: false,
             ..Preferences::default()
         };
         let servo = ServoBuilder::default()
