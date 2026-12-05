@@ -45,6 +45,29 @@ pub fn resolve(input: &str) -> Url {
     search_url(input)
 }
 
+/// La saisie était un nom d'hôte sans schéma, complété en `https://`
+/// (par exemple « hardware.fr »). Si ce site HTTPS échoue (certificat qui ne
+/// couvre pas ce nom, port 443 fermé), on retente une fois en `http://`,
+/// comme les autres navigateurs : le site redirige en général vers sa
+/// bonne adresse HTTPS.
+pub fn https_was_guessed(input: &str) -> bool {
+    let input = input.trim();
+    !input.is_empty()
+        && !input.contains("://")
+        && resolve(input).scheme() == "https"
+        && looks_like_host(input)
+}
+
+/// La même adresse en `http://`, pour le repli ci-dessus.
+pub fn http_fallback(url: &Url) -> Option<Url> {
+    if url.scheme() != "https" {
+        return None;
+    }
+    let mut fallback = url.clone();
+    fallback.set_scheme("http").ok()?;
+    Some(fallback)
+}
+
 /// URL de recherche DuckDuckGo pour une requête.
 pub fn search_url(query: &str) -> Url {
     let mut url = Url::parse(SEARCH_URL).expect("URL de recherche valide");
@@ -122,6 +145,19 @@ mod tests {
             resolve("c'est quoi 2.5").as_str(),
             "https://duckduckgo.com/?q=c%27est+quoi+2.5"
         );
+    }
+
+    #[test]
+    fn repli_http() {
+        assert!(https_was_guessed("hardware.fr"));
+        assert!(https_was_guessed(" localhost:8080 "));
+        assert!(!https_was_guessed("https://hardware.fr"));
+        assert!(!https_was_guessed("navigateur rust"));
+        assert_eq!(
+            http_fallback(&resolve("hardware.fr")).unwrap().as_str(),
+            "http://hardware.fr/"
+        );
+        assert!(http_fallback(&resolve("http://a.fr")).is_none());
     }
 
     #[test]
