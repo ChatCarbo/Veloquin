@@ -72,5 +72,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: veloquin-windows-x86_64
-          path: C:\t\release\veloquin.exe
+          # Le binaire est sous GPL 3.0 (Slint) : on joint les deux textes.
+          path: |
+            C:\t\release\veloquin.exe
+            LICENSE
+            LICENSE-GPLv3.txt
           retention-days: 14
