@@ -61,6 +61,10 @@ const RESIZE_BORDER: f64 = 6.0;
 const KEPT_PAGES: i64 = 2;
 
 /// Délai maximal entre deux clics pour un double-clic.
+/// Délai pendant lequel un clic ou une touche autorise une nouvelle fenêtre
+/// (durée d'« activation transitoire » de Chromium et Firefox).
+const USER_GESTURE_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
 const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// User-Agent propre à Veloquin (spec : aucune imitation d'un autre
@@ -143,6 +147,9 @@ struct AppState {
     /// Adresse tapée sans schéma et complétée en `https://` : repli en
     /// `http://` si elle échoue (voir `veloquin_core::https_was_guessed`).
     https_guess: RefCell<Option<Url>>,
+    /// Dernier clic ou touche envoyé à la page : seules les nouvelles fenêtres
+    /// qui suivent un geste de l'utilisateur sont ouvertes.
+    last_page_gesture: Cell<Option<Instant>>,
     self_weak: RefCell<Weak<AppState>>,
 }
 
@@ -226,6 +233,7 @@ impl AppState {
             exit_requested: Cell::new(false),
             last_drag_press: Cell::new(None),
             https_guess: RefCell::new(None),
+            last_page_gesture: Cell::new(None),
             self_weak: RefCell::new(Weak::new()),
         });
         *state.self_weak.borrow_mut() = Rc::downgrade(&state);
@@ -341,6 +349,7 @@ impl AppState {
             ui.set_address(display_url(url).into());
         }
         ui.set_bookmarked(self.bookmarks.borrow().contains(url.as_str()));
+        ui.set_insecure(url.scheme() == "http");
         self.window.request_redraw();
     }
 
@@ -707,6 +716,12 @@ impl AppState {
     }
 
     fn send(&self, event: servo::InputEvent) {
+        if matches!(
+            event,
+            servo::InputEvent::MouseButton(_) | servo::InputEvent::Keyboard(_)
+        ) {
+            self.last_page_gesture.set(Some(Instant::now()));
+        }
         if let Some(page) = self.tabs.page() {
             page.notify_input_event(event);
         }
@@ -787,6 +802,20 @@ impl WebViewDelegate for AppState {
 
     /// Onglet unique : `window.open()` et `target="_blank"` s'ouvrent ici.
     fn request_create_new(&self, _parent: WebView, request: CreateNewWebViewRequest) {
+        // Décision de ChatCarbo : une ouverture qui ne suit pas un clic ou une
+        // touche de l'utilisateur dans la page est ignorée (pop-up de pub).
+        // Servo 0.8 ne transmet pas l'« activation utilisateur » : on la
+        // mesure nous-mêmes. Un geste ne sert qu'une fois, comme dans le
+        // standard HTML. Abandonner la requête répond `None` : window.open()
+        // renvoie null.
+        let recent = self
+            .last_page_gesture
+            .take()
+            .is_some_and(|at| at.elapsed() <= USER_GESTURE_WINDOW);
+        if !recent {
+            log::info!("ouverture de fenêtre sans clic de l'utilisateur : ignorée");
+            return;
+        }
         let target: Weak<dyn OpenInPage> = self.self_weak.borrow().clone();
         self.tabs.catch_popup(request, &self.page_context, target);
     }
