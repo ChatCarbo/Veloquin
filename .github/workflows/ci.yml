@@ -26,8 +26,8 @@ jobs:
         run: rustup toolchain install
       - name: Formatage
         run: cargo fmt --all --check
-      - name: Tests de veloquin-core
-        run: cargo test -p veloquin-core
+      - name: Tests de veloquin-core et veloquin-ui (sans Servo)
+        run: cargo test -p veloquin-core -p veloquin-ui
 
   # Lent (environ 1 h la première fois, moins avec le cache) : build complet
   # avec Servo, tests, et binaire veloquin.exe téléchargeable.

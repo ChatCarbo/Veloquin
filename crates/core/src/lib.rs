@@ -4,10 +4,12 @@
 
 //! Cœur de Veloquin : logique indépendante de la plateforme et de Servo.
 //!
-//! En P0, seulement la résolution de ce que l'utilisateur tape (adresse ou
-//! recherche). `TabManager`, `GhostWebView` et le cycle de vie arrivent en
-//! P1 et P3.
+//! Résolution de la saisie (adresse ou recherche), favoris et recherche
+//! approximative. Le `GhostWebView` arrive en P3.
 
 pub mod address;
+pub mod bookmarks;
+pub mod fuzzy;
 
 pub use address::{HOME_URL, resolve};
+pub use bookmarks::{Bookmark, BookmarkError, Bookmarks, Suggestion};

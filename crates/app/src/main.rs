@@ -2,37 +2,61 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Veloquin, phase P0 : une fenêtre winit, un `WebView` Servo, une page.
+//! Veloquin, phase P1 : fenêtre arrondie sans barre de titre, rangée Slint
+//! (logo et version, Précédent, barre unique avec étoile, Recharger), un
+//! onglet unique Servo et les favoris.
 //!
 //! Usage : `veloquin [adresse ou recherche]`. Sans argument, ouvre
 //! DuckDuckGo.
 //!
-//! Raccourcis : Alt+← précédent, Alt+→ suivant, F5 ou Ctrl+R recharger.
+//! Raccourcis : Ctrl+L, Alt+D ou F6 barre d'adresse ; Alt+← précédent ;
+//! Alt+→ suivant ; F5 ou Ctrl+R recharger ; Ctrl+D étoile.
 
 // Pas de console noire derrière la fenêtre en release sous Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod compose;
+mod keys;
+mod tabs;
+
 use std::cell::{Cell, RefCell};
 use std::error::Error;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::time::Instant;
 
 use euclid::Scale;
 use servo::{
-    Cursor, Opts, RenderingContext, Servo, ServoBuilder, Theme, WebView, WebViewBuilder,
-    WebViewDelegate, WindowRenderingContext,
+    CreateNewWebViewRequest, Cursor, OffscreenRenderingContext, Opts, Preferences,
+    RenderingContext, Servo, ServoBuilder, Theme, WebView, WebViewBuilder, WebViewDelegate,
+    WindowRenderingContext,
 };
 use url::Url;
-use veloquin_platform::{Waker, WakerEvent, cursor, input};
+use veloquin_core::Bookmarks;
+use veloquin_platform::{Waker, WakerEvent, cursor, input, window_style};
+use veloquin_ui::{ModelRc, SuggestionRow, UiLayer, VecModel, VeloquinUi};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, KeyEvent, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, KeyEvent, MouseButton, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
+
+use crate::compose::Compositor;
+use crate::tabs::{OpenInPage, TabManager};
 
 const APP_NAME: &str = "Veloquin";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Largeur de la bordure invisible qui sert à redimensionner la fenêtre
+/// sans barre de titre, en pixels physiques.
+const RESIZE_BORDER: f64 = 6.0;
+
+/// Pages gardées vivantes en mémoire pour Précédent / Suivant instantanés.
+/// Servo en garde 20 par défaut ; au-delà, la page est rechargée. C'est le
+/// gain de mémoire le plus simple : chaque page gardée pèse plusieurs
+/// dizaines de Mo.
+const KEPT_PAGES: i64 = 2;
 
 fn main() -> Result<(), Box<dyn Error>> {
     // Servo utilise rustls : il faut choisir le fournisseur crypto une fois,
@@ -48,6 +72,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = App::Initial {
         waker: Waker::new(&event_loop),
         start_url,
+        focus_bar: typed.trim().is_empty(),
     };
     event_loop.run_app(&mut app)?;
     Ok(())
@@ -58,6 +83,7 @@ enum App {
     Initial {
         waker: Waker,
         start_url: Url,
+        focus_bar: bool,
     },
     Running(Rc<AppState>),
     Exiting,
@@ -67,11 +93,27 @@ enum App {
 struct AppState {
     window: Window,
     servo: Servo,
-    rendering_context: Rc<WindowRenderingContext>,
-    /// Veloquin est mono-onglet : un seul `WebView`.
-    webview: RefCell<Option<WebView>>,
+    window_context: Rc<WindowRenderingContext>,
+    /// La page est rendue hors écran, puis copiée sous la rangée du haut.
+    page_context: Rc<OffscreenRenderingContext>,
+    ui: UiLayer,
+    compositor: RefCell<Compositor>,
+    tabs: TabManager,
+    bookmarks: RefCell<Bookmarks>,
+    /// Index des favoris affichés en suggestion, dans l'ordre affiché.
+    suggested: RefCell<Vec<usize>>,
+    suggestions: Rc<VecModel<SuggestionRow>>,
+    page_title: RefCell<String>,
     cursor_position: Cell<PhysicalPosition<f64>>,
     modifiers: Cell<ModifiersState>,
+    /// Le pointeur est sur l'interface (et non sur la page).
+    pointer_on_ui: Cell<bool>,
+    /// Bord de fenêtre sous le pointeur, pour redimensionner.
+    resize_edge: Cell<Option<ResizeDirection>>,
+    /// Servo a une nouvelle image à peindre.
+    page_dirty: Cell<bool>,
+    exit_requested: Cell<bool>,
+    self_weak: RefCell<Weak<AppState>>,
 }
 
 impl AppState {
@@ -79,18 +121,28 @@ impl AppState {
         let attributes = Window::default_attributes()
             .with_title(APP_NAME)
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
+            .with_min_inner_size(LogicalSize::new(480.0, 240.0))
+            .with_decorations(false)
             .with_theme(Some(winit::window::Theme::Dark));
         let window = event_loop.create_window(attributes)?;
+        window_style::round_corners(&window);
 
         let display_handle = event_loop.display_handle()?;
         let window_handle = window.window_handle()?;
-        let rendering_context = Rc::new(
+        let window_context = Rc::new(
             WindowRenderingContext::new(display_handle, window_handle, window.inner_size())
                 .map_err(|error| format!("contexte de rendu OpenGL impossible : {error:?}"))?,
         );
-        rendering_context
+        window_context
             .make_current()
             .map_err(|error| format!("make_current a échoué : {error:?}"))?;
+
+        // L'interface d'abord : elle donne la hauteur de la rangée du haut.
+        let language = veloquin_ui::language_for(sys_locale::get_locale().as_deref());
+        let ui = UiLayer::new(language).map_err(|error| format!("interface Slint : {error}"))?;
+        ui.set_scale_factor(window.scale_factor() as f32);
+        let size = window.inner_size();
+        let page_context = Rc::new(window_context.offscreen_context(page_size(size, &ui)));
 
         // Zéro trace : aucun dossier de configuration, donc cookies, HSTS et
         // cache d'authentification restent en RAM, et pas de cache HTTP sur
@@ -102,82 +154,398 @@ impl AppState {
             temporary_storage: false,
             ..Opts::default()
         };
+        let preferences = Preferences {
+            session_history_max_length: KEPT_PAGES,
+            ..Preferences::default()
+        };
         let servo = ServoBuilder::default()
             .opts(opts)
+            .preferences(preferences)
             .event_loop_waker(Box::new(waker))
             .build();
         // Installe le logger global (env_logger, lu dans RUST_LOG) : ne pas
         // en installer un autre avant, sinon Servo panique.
         servo.setup_logging();
 
-        Ok(Rc::new(Self {
+        let bookmarks = load_bookmarks();
+        let suggestions = Rc::new(VecModel::default());
+        ui.ui.set_suggestions(ModelRc::from(suggestions.clone()));
+        ui.ui.set_version(VERSION.into());
+
+        let state = Rc::new(Self {
             window,
             servo,
-            rendering_context,
-            webview: RefCell::new(None),
+            window_context,
+            page_context,
+            ui,
+            compositor: RefCell::new(Compositor::new()),
+            tabs: TabManager::default(),
+            bookmarks: RefCell::new(bookmarks),
+            suggested: RefCell::new(Vec::new()),
+            suggestions,
+            page_title: RefCell::new(String::new()),
             cursor_position: Cell::new(PhysicalPosition::new(0.0, 0.0)),
             modifiers: Cell::new(ModifiersState::empty()),
-        }))
+            pointer_on_ui: Cell::new(false),
+            resize_edge: Cell::new(None),
+            page_dirty: Cell::new(false),
+            exit_requested: Cell::new(false),
+            self_weak: RefCell::new(Weak::new()),
+        });
+        *state.self_weak.borrow_mut() = Rc::downgrade(&state);
+        state.connect_ui();
+        Ok(state)
     }
 
-    fn open(self: &Rc<Self>, url: Url) {
-        let webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
-            .url(url)
+    /// Branche les rappels de l'interface Slint.
+    fn connect_ui(self: &Rc<Self>) {
+        let ui = &self.ui.ui;
+        let weak = Rc::downgrade(self);
+        let with = move |f: fn(&AppState)| {
+            let weak = weak.clone();
+            move || {
+                if let Some(state) = weak.upgrade() {
+                    f(&state);
+                }
+            }
+        };
+        ui.on_back(with(|s| {
+            if let Some(page) = s.tabs.page().filter(WebView::can_go_back) {
+                page.go_back(1);
+            }
+        }));
+        ui.on_reload(with(|s| s.reload()));
+        ui.on_toggle_star(with(|s| s.toggle_star()));
+        ui.on_escape(with(|s| s.leave_bar()));
+        ui.on_minimize(with(|s| s.window.set_minimized(true)));
+        ui.on_toggle_maximize(with(|s| s.toggle_maximize()));
+        ui.on_close_window(with(|s| s.exit_requested.set(true)));
+        ui.on_start_drag(with(|s| s.start_drag()));
+
+        let weak = Rc::downgrade(self);
+        ui.on_submit(move |text| {
+            if let Some(state) = weak.upgrade() {
+                state.load(veloquin_core::resolve(&text));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        ui.on_edited(move |text| {
+            if let Some(state) = weak.upgrade() {
+                state.update_suggestions(&text);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        ui.on_choose(move |row| {
+            if let Some(state) = weak.upgrade() {
+                state.choose_suggestion(row);
+            }
+        });
+    }
+
+    fn ui(&self) -> &VeloquinUi {
+        &self.ui.ui
+    }
+
+    fn open(self: &Rc<Self>, url: Url, focus_bar: bool) {
+        let webview = WebViewBuilder::new(&self.servo, self.page_context.clone())
+            .url(url.clone())
             .hidpi_scale_factor(Scale::new(self.window.scale_factor() as f32))
             .delegate(self.clone())
             .build();
         webview.notify_theme_change(Theme::Dark);
-        webview.set_focused(true);
-        *self.webview.borrow_mut() = Some(webview);
+        self.tabs.set_page(webview.clone());
+        self.show_url(&url);
+        if focus_bar {
+            self.ui().invoke_focus_bar();
+        } else {
+            webview.set_focused(true);
+        }
     }
 
-    fn webview(&self) -> Option<WebView> {
-        self.webview.borrow().clone()
+    /// Charge une URL dans l'onglet unique et rend la main à la page.
+    fn load(&self, url: Url) {
+        if let Some(page) = self.tabs.page() {
+            page.load(url.clone());
+            self.show_url(&url);
+        }
+        self.leave_bar();
+    }
+
+    fn reload(&self) {
+        if let Some(page) = self.tabs.page() {
+            page.reload();
+        }
+    }
+
+    fn current_url(&self) -> Option<Url> {
+        self.tabs.page().and_then(|page| page.url())
+    }
+
+    /// Affiche l'adresse dans la barre (sauf pendant la saisie) et allume
+    /// l'étoile si la page est en favori.
+    fn show_url(&self, url: &Url) {
+        let ui = self.ui();
+        if !ui.get_bar_focused() {
+            ui.set_address(display_url(url).into());
+        }
+        ui.set_bookmarked(self.bookmarks.borrow().contains(url.as_str()));
+        self.window.request_redraw();
+    }
+
+    /// Quitte la barre : l'adresse de la page revient, le clavier va à la page.
+    fn leave_bar(&self) {
+        let ui = self.ui();
+        ui.invoke_leave_bar();
+        self.suggestions.clear();
+        self.suggested.borrow_mut().clear();
+        if let Some(url) = self.current_url() {
+            ui.set_address(display_url(&url).into());
+        }
+        if let Some(page) = self.tabs.page() {
+            page.set_focused(true);
+        }
+        self.window.request_redraw();
+    }
+
+    fn focus_bar(&self) {
+        if let Some(page) = self.tabs.page() {
+            page.set_focused(false);
+        }
+        self.ui().invoke_focus_bar();
+        self.window.request_redraw();
+    }
+
+    fn toggle_star(&self) {
+        let Some(url) = self.current_url() else {
+            return;
+        };
+        let title = self.page_title.borrow().clone();
+        let result = self.bookmarks.borrow_mut().toggle(url.as_str(), &title);
+        match result {
+            Ok(bookmarked) => self.ui().set_bookmarked(bookmarked),
+            Err(error) => log::error!("favoris non enregistrés : {error}"),
+        }
+        self.window.request_redraw();
+    }
+
+    fn update_suggestions(&self, text: &str) {
+        let bookmarks = self.bookmarks.borrow();
+        let found = bookmarks.suggest(text);
+        let rows: Vec<SuggestionRow> = found
+            .iter()
+            .filter_map(|s| {
+                let bookmark = bookmarks.get(s.index)?;
+                Some(SuggestionRow {
+                    title: bookmark.title.as_str().into(),
+                    url: short_url(&bookmark.url).into(),
+                    strength: s.strength,
+                })
+            })
+            .collect();
+        *self.suggested.borrow_mut() = found.iter().map(|s| s.index).collect();
+        self.suggestions.set_vec(rows);
+        self.window.request_redraw();
+    }
+
+    fn choose_suggestion(&self, row: i32) {
+        let index = usize::try_from(row)
+            .ok()
+            .and_then(|row| self.suggested.borrow().get(row).copied());
+        let Some(index) = index else {
+            return;
+        };
+        let url = self.bookmarks.borrow().get(index).map(|b| b.url.clone());
+        if let Err(error) = self.bookmarks.borrow_mut().record_open(index) {
+            log::error!("favoris non enregistrés : {error}");
+        }
+        if let Some(url) = url.and_then(|u| Url::parse(&u).ok()) {
+            self.load(url);
+        }
+    }
+
+    fn toggle_maximize(&self) {
+        self.window.set_maximized(!self.window.is_maximized());
+    }
+
+    fn start_drag(&self) {
+        if let Err(error) = self.window.drag_window() {
+            log::debug!("déplacement de la fenêtre impossible : {error}");
+        }
+        // Le système garde le clic pendant le déplacement : Slint ne voit
+        // jamais le relâchement, on le lui donne.
+        let position = self.cursor_position.get();
+        self.ui.pointer_button(
+            position.x,
+            position.y,
+            veloquin_ui::PointerEventButton::Left,
+            false,
+        );
     }
 
     fn handle_window_event(&self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::RedrawRequested => {
-                if let Some(webview) = self.webview() {
-                    webview.paint();
-                    self.rendering_context.present();
-                }
-            }
-            WindowEvent::Resized(size) => {
-                if let Some(webview) = self.webview() {
-                    webview.resize(size);
-                }
-            }
+            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::Resized(size) => self.resized(size),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                if let Some(webview) = self.webview() {
-                    webview.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
+                self.ui.set_scale_factor(scale_factor as f32);
+                if let Some(page) = self.tabs.page() {
+                    page.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
                 }
+                self.resized(self.window.inner_size());
             }
             WindowEvent::Focused(focused) => {
-                if let Some(webview) = self.webview() {
-                    webview.set_focused(focused);
+                if let Some(page) = self.tabs.page() {
+                    page.set_focused(focused && !self.ui().get_bar_focused());
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers.set(modifiers.state()),
-            WindowEvent::CursorMoved { position, .. } => {
-                self.cursor_position.set(position);
-                self.send(input::mouse_move(position));
+            WindowEvent::CursorMoved { position, .. } => self.pointer_moved(position),
+            WindowEvent::CursorLeft { .. } => {
+                if self.pointer_on_ui.replace(false) {
+                    self.ui.pointer_exited();
+                    self.window.request_redraw();
+                }
             }
-            WindowEvent::MouseInput { state, button, .. } => {
-                self.send(input::mouse_button(
-                    state,
-                    button,
-                    self.cursor_position.get(),
-                ));
-            }
+            WindowEvent::MouseInput { state, button, .. } => self.mouse_button(state, button),
             WindowEvent::MouseWheel { delta, .. } => {
-                self.send(input::wheel(delta, self.cursor_position.get()));
+                let position = self.cursor_position.get();
+                if self.pointer_on_ui.get() {
+                    return;
+                }
+                self.send(input::wheel(delta, self.page_point(position)));
             }
-            WindowEvent::KeyboardInput { event, .. } if !self.handle_shortcut(&event) => {
-                self.send(input::keyboard(&event, self.modifiers.get()));
-            }
+            WindowEvent::KeyboardInput { event, .. } => self.keyboard(event),
             _ => {}
+        }
+        if self.exit_requested.get() {
+            event_loop.exit();
+        }
+    }
+
+    fn resized(&self, size: PhysicalSize<u32>) {
+        if size.width == 0 || size.height == 0 {
+            return; // fenêtre réduite
+        }
+        self.window_context.resize(size);
+        if let Some(page) = self.tabs.page() {
+            page.resize(page_size(size, &self.ui));
+        }
+        self.window.request_redraw();
+    }
+
+    fn redraw(&self) {
+        if let Err(error) = self.window_context.make_current() {
+            log::error!("make_current a échoué : {error:?}");
+            return;
+        }
+        if self.page_dirty.replace(false)
+            && let Some(page) = self.tabs.page()
+        {
+            page.paint();
+        }
+        let size = self.window.inner_size();
+        let gl = self.window_context.glow_gl_api();
+        self.ui.fit(size.width, size.height);
+        let ui_size = self.ui.size();
+        if let Some(pixels) = self.ui.render() {
+            self.compositor
+                .borrow_mut()
+                .update_ui(&gl, ui_size.width, ui_size.height, &pixels);
+        }
+        self.compositor.borrow().compose(
+            &self.window_context,
+            &self.page_context,
+            self.ui.toolbar_height(),
+        );
+    }
+
+    /// Point de la page sous le pointeur : la page commence sous la rangée.
+    fn page_point(&self, position: PhysicalPosition<f64>) -> PhysicalPosition<f64> {
+        PhysicalPosition::new(position.x, position.y - self.ui.toolbar_height() as f64)
+    }
+
+    fn pointer_moved(&self, position: PhysicalPosition<f64>) {
+        self.cursor_position.set(position);
+
+        let edge = self.resize_edge_at(position);
+        self.resize_edge.set(edge);
+        if let Some(edge) = edge {
+            self.window.set_cursor(resize_cursor(edge));
+            self.window.set_cursor_visible(true);
+            return;
+        }
+
+        let on_ui = self.ui.contains(position.y);
+        if on_ui {
+            self.ui.pointer_moved(position.x, position.y);
+            self.window.set_cursor(CursorIcon::Default);
+            self.window.request_redraw();
+        } else {
+            if self.pointer_on_ui.get() {
+                self.ui.pointer_exited();
+                self.window.request_redraw();
+            }
+            self.send(input::mouse_move(self.page_point(position)));
+        }
+        self.pointer_on_ui.set(on_ui);
+    }
+
+    fn mouse_button(&self, state: ElementState, button: MouseButton) {
+        let position = self.cursor_position.get();
+        if state == ElementState::Pressed
+            && button == MouseButton::Left
+            && let Some(edge) = self.resize_edge.get()
+        {
+            if let Err(error) = self.window.drag_resize_window(edge) {
+                log::debug!("redimensionnement impossible : {error}");
+            }
+            return;
+        }
+        if self.ui.contains(position.y) {
+            if let Some(button) = slint_button(button) {
+                self.ui.pointer_button(
+                    position.x,
+                    position.y,
+                    button,
+                    state == ElementState::Pressed,
+                );
+                self.window.request_redraw();
+            }
+            return;
+        }
+        // Clic dans la page : la barre rend la main.
+        if state == ElementState::Pressed && self.ui().get_bar_focused() {
+            self.leave_bar();
+        }
+        self.send(input::mouse_button(
+            state,
+            button,
+            self.page_point(position),
+        ));
+    }
+
+    fn keyboard(&self, event: KeyEvent) {
+        if self.handle_shortcut(&event) {
+            return;
+        }
+        let modifiers = self.modifiers.get();
+        let bar_focused = self.ui().get_bar_focused();
+        let is_modifier = matches!(
+            event.logical_key,
+            Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)
+        );
+        // Slint suit l'état des touches de modification par ses propres
+        // événements : il les reçoit toujours.
+        if (bar_focused || is_modifier)
+            && let Some(text) = keys::to_slint(&event, modifiers.control_key())
+        {
+            self.ui
+                .key(text, event.state == ElementState::Pressed, event.repeat);
+            self.window.request_redraw();
+        }
+        if !bar_focused {
+            self.send(input::keyboard(&event, modifiers));
         }
     }
 
@@ -186,58 +554,122 @@ impl AppState {
         if event.state != ElementState::Pressed {
             return false;
         }
-        let Some(webview) = self.webview() else {
+        let modifiers = self.modifiers.get();
+        let letter = |wanted: &str| {
+            matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case(wanted))
+                || keys::to_slint(event, modifiers.control_key())
+                    .is_some_and(|t| t.eq_ignore_ascii_case(wanted))
+        };
+        let ctrl = modifiers.control_key() && !modifiers.alt_key();
+        let alt = modifiers.alt_key() && !modifiers.control_key();
+        let page = self.tabs.page();
+
+        if (ctrl && letter("l"))
+            || (alt && letter("d"))
+            || event.logical_key == Key::Named(NamedKey::F6)
+        {
+            self.focus_bar();
+            return true;
+        }
+        if ctrl && letter("d") {
+            self.toggle_star();
+            return true;
+        }
+        if event.logical_key == Key::Named(NamedKey::F5) || (ctrl && letter("r")) {
+            self.reload();
+            return true;
+        }
+        let Some(page) = page else {
             return false;
         };
-        let modifiers = self.modifiers.get();
-        let ctrl_r = modifiers.control_key()
-            && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("r"));
         match &event.logical_key {
-            Key::Named(NamedKey::ArrowLeft) if modifiers.alt_key() => {
-                if webview.can_go_back() {
-                    webview.go_back(1);
+            Key::Named(NamedKey::ArrowLeft) if alt => {
+                if page.can_go_back() {
+                    page.go_back(1);
                 }
                 true
             }
-            Key::Named(NamedKey::ArrowRight) if modifiers.alt_key() => {
-                if webview.can_go_forward() {
-                    webview.go_forward(1);
+            Key::Named(NamedKey::ArrowRight) if alt => {
+                if page.can_go_forward() {
+                    page.go_forward(1);
                 }
-                true
-            }
-            Key::Named(NamedKey::F5) => {
-                webview.reload();
-                true
-            }
-            _ if ctrl_r => {
-                webview.reload();
                 true
             }
             _ => false,
         }
     }
 
-    fn send(&self, event: servo::InputEvent) {
-        if let Some(webview) = self.webview() {
-            webview.notify_input_event(event);
+    fn resize_edge_at(&self, position: PhysicalPosition<f64>) -> Option<ResizeDirection> {
+        if self.window.is_maximized() {
+            return None;
         }
+        let size = self.window.inner_size();
+        let (w, h) = (size.width as f64, size.height as f64);
+        let left = position.x < RESIZE_BORDER;
+        let right = position.x >= w - RESIZE_BORDER;
+        let top = position.y < RESIZE_BORDER;
+        let bottom = position.y >= h - RESIZE_BORDER;
+        Some(match (left, right, top, bottom) {
+            (true, _, true, _) => ResizeDirection::NorthWest,
+            (_, true, true, _) => ResizeDirection::NorthEast,
+            (true, _, _, true) => ResizeDirection::SouthWest,
+            (_, true, _, true) => ResizeDirection::SouthEast,
+            (true, ..) => ResizeDirection::West,
+            (_, true, ..) => ResizeDirection::East,
+            (_, _, true, _) => ResizeDirection::North,
+            (_, _, _, true) => ResizeDirection::South,
+            _ => return None,
+        })
+    }
+
+    fn send(&self, event: servo::InputEvent) {
+        if let Some(page) = self.tabs.page() {
+            page.notify_input_event(event);
+        }
+    }
+
+    /// Prochain réveil pour l'interface (curseur qui clignote, animation).
+    fn next_wakeup(&self) -> Option<Instant> {
+        self.ui.next_wakeup().map(|delay| Instant::now() + delay)
+    }
+}
+
+impl OpenInPage for AppState {
+    fn open_in_page(&self, url: Url) {
+        self.tabs.popup_redirected();
+        self.load(url);
     }
 }
 
 impl WebViewDelegate for AppState {
     fn notify_new_frame_ready(&self, _: WebView) {
+        self.page_dirty.set(true);
+        self.window.request_redraw();
+    }
+
+    fn notify_url_changed(&self, _: WebView, url: Url) {
+        self.show_url(&url);
+    }
+
+    fn notify_history_changed(&self, webview: WebView, _entries: Vec<Url>, _current: usize) {
+        self.ui().set_can_go_back(webview.can_go_back());
         self.window.request_redraw();
     }
 
     fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
-        let title = match title.as_deref().map(str::trim) {
-            Some(title) if !title.is_empty() => format!("{title} · {APP_NAME}"),
-            _ => APP_NAME.to_owned(),
-        };
-        self.window.set_title(&title);
+        let title = title.unwrap_or_default().trim().to_owned();
+        self.window.set_title(&if title.is_empty() {
+            APP_NAME.to_owned()
+        } else {
+            format!("{title} · {APP_NAME}")
+        });
+        *self.page_title.borrow_mut() = title;
     }
 
     fn notify_cursor_changed(&self, _: WebView, cursor: Cursor) {
+        if self.pointer_on_ui.get() || self.resize_edge.get().is_some() {
+            return;
+        }
         match cursor::to_winit(cursor) {
             Some(icon) => {
                 self.window.set_cursor(icon);
@@ -245,6 +677,12 @@ impl WebViewDelegate for AppState {
             }
             None => self.window.set_cursor_visible(false),
         }
+    }
+
+    /// Onglet unique : `window.open()` et `target="_blank"` s'ouvrent ici.
+    fn request_create_new(&self, _parent: WebView, request: CreateNewWebViewRequest) {
+        let target: Weak<dyn OpenInPage> = self.self_weak.borrow().clone();
+        self.tabs.catch_popup(request, &self.window_context, target);
     }
 
     /// Décision de ChatCarbo : un plantage du rendu recharge la page.
@@ -256,13 +694,18 @@ impl WebViewDelegate for AppState {
 
 impl ApplicationHandler<WakerEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let App::Initial { waker, start_url } = self else {
+        let App::Initial {
+            waker,
+            start_url,
+            focus_bar,
+        } = self
+        else {
             return;
         };
         match AppState::new(event_loop, waker.clone()) {
             Ok(state) => {
                 log::info!("{APP_NAME} {VERSION}, page de départ : {start_url}");
-                state.open(start_url.clone());
+                state.open(start_url.clone(), *focus_bar);
                 *self = App::Running(state);
             }
             Err(error) => {
@@ -274,24 +717,130 @@ impl ApplicationHandler<WakerEvent> for App {
         }
     }
 
+    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
+        if let (App::Running(state), StartCause::ResumeTimeReached { .. }) = (&*self, cause) {
+            state.window.request_redraw();
+        }
+    }
+
     fn user_event(&mut self, _: &ActiveEventLoop, _: WakerEvent) {
         if let App::Running(state) = self {
             state.servo.spin_event_loop();
+            state.tabs.collect_popup();
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if let App::Running(state) = self {
             state.servo.spin_event_loop();
+            state.tabs.collect_popup();
             state.handle_window_event(event_loop, event);
         }
     }
 
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let App::Running(state) = self {
+            event_loop.set_control_flow(match state.next_wakeup() {
+                Some(when) => ControlFlow::WaitUntil(when),
+                None => ControlFlow::Wait,
+            });
+        }
+    }
+
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        // On lâche le WebView avant Servo, puis Servo avant la fenêtre et le
+        // On lâche les WebView avant Servo, puis Servo avant la fenêtre et le
         // contexte de rendu.
         if let App::Running(state) = std::mem::replace(self, App::Exiting) {
-            state.webview.borrow_mut().take();
+            state.tabs.close_all();
+            if state.window_context.make_current().is_ok() {
+                let gl = state.window_context.glow_gl_api();
+                state.compositor.borrow_mut().destroy(&gl);
+            }
         }
+    }
+}
+
+/// Taille de la page : la fenêtre moins la rangée du haut.
+fn page_size(window: PhysicalSize<u32>, ui: &UiLayer) -> PhysicalSize<u32> {
+    PhysicalSize::new(
+        window.width.max(1),
+        window.height.saturating_sub(ui.toolbar_height()).max(1),
+    )
+}
+
+/// Adresse affichée dans la barre.
+fn display_url(url: &Url) -> String {
+    url.as_str().to_owned()
+}
+
+/// Adresse courte sous un favori : sans schéma ni « www. » ni « / » final.
+fn short_url(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    rest.strip_suffix('/').unwrap_or(rest).to_owned()
+}
+
+/// Fichier des favoris : `%APPDATA%\Veloquin\bookmarks.vlqb` sous Windows,
+/// `~/.local/share/veloquin/bookmarks.vlqb` sous Linux.
+fn load_bookmarks() -> Bookmarks {
+    let Some(dir) = dirs::data_dir() else {
+        log::warn!("pas de dossier de données : favoris gardés en mémoire seulement");
+        return Bookmarks::in_memory();
+    };
+    let name = if cfg!(windows) {
+        "Veloquin"
+    } else {
+        "veloquin"
+    };
+    let path = dir.join(name).join("bookmarks.vlqb");
+    match Bookmarks::load(path.clone()) {
+        Ok(bookmarks) => bookmarks,
+        Err(error) => {
+            // Ne jamais écraser un fichier qu'on ne sait pas lire.
+            log::error!(
+                "{} illisible ({error}) : favoris en mémoire seulement",
+                path.display()
+            );
+            Bookmarks::in_memory()
+        }
+    }
+}
+
+fn slint_button(button: MouseButton) -> Option<veloquin_ui::PointerEventButton> {
+    use veloquin_ui::PointerEventButton as B;
+    Some(match button {
+        MouseButton::Left => B::Left,
+        MouseButton::Right => B::Right,
+        MouseButton::Middle => B::Middle,
+        MouseButton::Back => B::Back,
+        MouseButton::Forward => B::Forward,
+        MouseButton::Other(_) => return None,
+    })
+}
+
+fn resize_cursor(edge: ResizeDirection) -> CursorIcon {
+    match edge {
+        ResizeDirection::East => CursorIcon::EResize,
+        ResizeDirection::West => CursorIcon::WResize,
+        ResizeDirection::North => CursorIcon::NResize,
+        ResizeDirection::South => CursorIcon::SResize,
+        ResizeDirection::NorthEast => CursorIcon::NeResize,
+        ResizeDirection::NorthWest => CursorIcon::NwResize,
+        ResizeDirection::SouthEast => CursorIcon::SeResize,
+        ResizeDirection::SouthWest => CursorIcon::SwResize,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_url;
+
+    #[test]
+    fn adresse_courte() {
+        assert_eq!(short_url("https://www.github.com/"), "github.com");
+        assert_eq!(
+            short_url("https://fr.wikipedia.org/wiki/Rust"),
+            "fr.wikipedia.org/wiki/Rust"
+        );
     }
 }

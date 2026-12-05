@@ -27,12 +27,43 @@ embarqués), `clipboard`, `js_jit`. Désactivées volontairement : `devtools`
 | Mode sombre | `WebView::notify_theme_change(Theme::Dark)` | Existe |
 | Aucun fichier de config | `Opts { config_dir: None, temporary_storage: false, .. }` | Existe. Sans `config_dir`, cookies, HSTS et cache d'authentification ne sont jamais lus ni écrits sur disque, et le cache HTTP reste en RAM. |
 
+## Utilisé en P1
+
+| Besoin | API | État |
+| :--- | :--- | :--- |
+| Page sous la rangée Slint | `WindowRenderingContext::offscreen_context(taille)` : la page est rendue hors écran, puis copiée sous la rangée avec `OffscreenRenderingContext::render_to_parent_callback()` | Existe, **avec un piège** : la copie efface la zone cible *avant* de lier le framebuffer cible. Juste après `WebView::paint()`, c'est encore le framebuffer de la page qui est lié : la copie efface la page elle-même et l'écran reste noir. Parade : `window_context.prepare_for_rendering()` avant d'appeler la copie (`crates/app/src/compose.rs`). |
+| `window.open` / `target=_blank` dans l'onglet unique | `request_create_new` + `CreateNewWebViewRequest::builder` | **Contourné** : un `WebView` auxiliaire caché, rendu dans un contexte 1 × 1, refuse sa première vraie navigation (`request_navigation`), on charge l'URL dans l'onglet unique, puis on le lâche (`crates/app/src/tabs.rs`). Vérifié avec un lien `target=_blank` et un `window.open()`. Limite assumée : la page ouvrante perd le lien `window.opener` (fenêtres OAuth). |
+| Précédent grisé ou non | `notify_history_changed` + `can_go_back` | Existe |
+| Adresse et titre | `notify_url_changed`, `notify_page_title_changed` | Existe |
+| Mémoire : pages gardées pour Précédent/Suivant | préférence `session_history_max_length` (20 par défaut) via `ServoBuilder::preferences` | Existe. Veloquin la met à 2 : au-delà, Précédent recharge la page au lieu de garder 20 pages vivantes en RAM. |
+
+## Slint (interface)
+
+- **Version figée à 1.17.1.** Slint 1.18 et 1.19 utilisent `parley` 0.12, qui
+  demande ICU4X 2.3, alors que `mozjs` (le moteur JavaScript de Servo 0.8.0)
+  fige `icu_capi` à 2.1.2 : Cargo ne trouve aucune combinaison. Même blocage
+  noté dans l'exemple Servo du dépôt Slint
+  ([servo/mozjs#831](https://github.com/servo/mozjs/issues/831)). À revoir
+  à la prochaine montée de Servo.
+- **Rendu logiciel seulement** (`renderer-software`), sans backend winit de
+  Slint : Veloquin garde sa fenêtre winit, Slint dessine la rangée dans un
+  tampon RGBA de la largeur de la fenêtre et de 46 px de haut (plus les
+  suggestions quand elles sont ouvertes), copié par-dessus la page. Pas de
+  second contexte GPU, donc pas de repli egui nécessaire.
+- Police Inter (licence OFL, `crates/ui/fonts/OFL.txt`), réduite au latin,
+  intégrée au binaire. Les caractères absents (titres en d'autres
+  écritures) passent par les polices du système.
+- Traductions : `@tr()` en anglais dans `crates/ui/ui/veloquin.slint`,
+  français dans `crates/ui/lang/fr/LC_MESSAGES/veloquin-ui.po`, intégrées
+  au binaire (`with_bundled_translations`). Piège : la langue ne peut être
+  choisie qu'**après** la création du composant Slint, sinon
+  `select_bundled_translation` échoue sans bruit. Un test vérifie que
+  chaque `@tr()` a sa traduction.
+
 ## Phases suivantes
 
 | Besoin (spec) | Phase | API trouvée | État |
 | :--- | :--- | :--- | :--- |
-| Intercepter `window.open` / `target=_blank` | P1 | `request_create_new(parent, CreateNewWebViewRequest)` | **À contourner** : la requête ne donne pas l'URL. Piste : créer un `WebView` auxiliaire invisible, récupérer l'URL à sa première `request_navigation`, la charger dans le `WebView` principal, puis lâcher l'auxiliaire. |
-| Historique de navigation en RAM | P1 | `notify_history_changed(entries, current)`, `clear_session_history` | Existe |
 | Bloquer pubs et pisteurs | P2 | `load_web_resource(webview, WebResourceLoad)` + `intercept(WebResourceResponse)` / `cancel()` | Existe. La requête expose URL, méthode, en-têtes, destination, référent, `is_for_main_frame`. |
 | Nettoyer les paramètres de pistage des liens | P2 | `request_navigation(NavigationRequest)` : `allow` / `deny` puis `load` de l'URL nettoyée | Existe, à valider (coût d'un double chargement). |
 | Téléchargements | P3 | Aucune API de téléchargement. `load_web_resource` voit la requête, pas la réponse. | **À contourner** comme prévu : retéléchargement `reqwest`. Détection des `Content-Disposition` à étudier. |

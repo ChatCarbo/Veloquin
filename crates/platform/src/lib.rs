@@ -11,5 +11,6 @@
 pub mod cursor;
 pub mod input;
 pub mod waker;
+pub mod window_style;
 
 pub use waker::{Waker, WakerEvent};

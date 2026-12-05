@@ -1,0 +1,39 @@
+# Traduction française de l'interface Veloquin.
+# Les chaînes source (msgid) sont dans crates/ui/ui/veloquin.slint.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgctxt "VeloquinUi"
+msgid "Back"
+msgstr "Précédent"
+
+msgctxt "VeloquinUi"
+msgid "Reload"
+msgstr "Recharger"
+
+msgctxt "VeloquinUi"
+msgid "Search or enter an address"
+msgstr "Rechercher ou saisir une adresse"
+
+msgctxt "VeloquinUi"
+msgid "Address and search bar"
+msgstr "Barre d'adresse et de recherche"
+
+msgctxt "VeloquinUi"
+msgid "Add to bookmarks"
+msgstr "Ajouter aux favoris"
+
+msgctxt "VeloquinUi"
+msgid "Remove from bookmarks"
+msgstr "Retirer des favoris"
+
+msgctxt "VeloquinUi"
+msgid "Minimize"
+msgstr "Réduire"
+
+msgctxt "VeloquinUi"
+msgid "Close"
+msgstr "Fermer"
