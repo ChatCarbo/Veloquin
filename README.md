@@ -57,21 +57,18 @@ Screenshots and UI sketches will be added as the interface takes shape.
 
 ## Building
 
-Veloquin is not ready to build yet. Once the first milestone lands, the steps will be:
+Veloquin builds on Windows `x86_64` first. Step-by-step instructions (in French), with every tool to install, are in [docs/build-windows.md](docs/build-windows.md). In short, once Visual Studio Build Tools, Rust, LLVM, CMake, Ninja and uv are installed:
 
-```sh
-git clone <repo-url> veloquin
+```powershell
+git clone https://github.com/ChatCarbo/Veloquin.git veloquin
 cd veloquin
 cargo build --release
+.\target\release\veloquin.exe
 ```
 
-Requirements, to be confirmed against the Servo version in use:
+The first build compiles Servo and takes a long time. Each pull request also builds a Windows binary on GitHub Actions, available in the run's artifacts.
 
-- Rust stable, installed with [rustup](https://rustup.rs).
-- The system dependencies Servo needs to build. See the build instructions in the [Servo repository](https://github.com/servo/servo).
-- On Windows: Visual Studio Build Tools with the MSVC toolchain.
-
-A first Servo build is long and heavy. Expect it to take a while.
+The Servo version and the Servo APIs Veloquin relies on are tracked in [docs/servo-api.md](docs/servo-api.md).
 
 ## Project layout
 
@@ -84,6 +81,8 @@ veloquin/
 │   ├── ui/         # Slint interface, translations
 │   ├── platform/   # windowing and OS bindings
 │   └── app/        # main binary
+├── filters/        # compiled filter lists
+├── docs/           # build guide, Servo API notes
 └── Cargo.toml
 ```
 
