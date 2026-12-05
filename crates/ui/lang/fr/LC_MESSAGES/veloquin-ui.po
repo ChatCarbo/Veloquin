@@ -49,3 +49,7 @@ msgstr "Agrandir la taille du texte"
 msgctxt "VeloquinUi"
 msgid "Reset zoom"
 msgstr "Taille normale"
+
+msgctxt "VeloquinUi"
+msgid "Not secure"
+msgstr "Non sécurisé"

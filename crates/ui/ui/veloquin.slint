@@ -30,6 +30,7 @@ global Theme {
     out property <color> text: #ffffff;
     out property <color> dim: #a3a6ae;
     out property <color> faint: #7c7f88;
+    out property <color> warning: #e8a64a;
     out property <length> toolbar-height: 46px;
     out property <length> row-height: 38px;
 }
@@ -106,6 +107,8 @@ export component VeloquinUi inherits Window {
     // Zoom de la page en pourcentage (100 = taille normale).
     in property <int> zoom-percent: 100;
     in property <bool> bookmarked;
+    // La page est en http : « Non sécurisé » s'affiche dans la barre.
+    in property <bool> insecure;
     // Texte de la barre : l'adresse de la page, ou ce que l'utilisateur tape.
     in-out property <string> address;
     in property <[SuggestionRow]> suggestions;
@@ -288,9 +291,25 @@ export component VeloquinUi inherits Window {
                     }
 
                     // Zone de texte qui défile quand l'adresse dépasse.
-                    clip-area := Rectangle {
+                    // Avertissement : page en http, connexion non chiffrée
+                    // (par exemple après le repli d'un https qui a échoué).
+                    insecure-badge := Text {
+                        visible: root.insecure && !input.has-focus;
                         x: 14px;
-                        width: parent.width - 14px - 36px;
+                        height: parent.height;
+                        text: @tr("Not secure");
+                        color: Theme.warning;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    property <length> text-start: insecure-badge.visible
+                        ? 14px + insecure-badge.preferred-width + 10px : 14px;
+
+                    clip-area := Rectangle {
+                        x: bar-keys.text-start;
+                        width: parent.width - self.x - 36px;
                         clip: true;
 
                         property <length> scroll: 0px;
