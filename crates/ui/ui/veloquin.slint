@@ -1,0 +1,397 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Interface de Veloquin : une seule rangée en haut de la fenêtre.
+// Logo et version, Précédent, barre unique avec son étoile, Recharger.
+// Les suggestions de favoris s'ouvrent sous la barre.
+//
+// Les chaînes @tr() sont en anglais ; la traduction française est dans
+// lang/fr/LC_MESSAGES/veloquin-ui.po et intégrée au binaire.
+
+import "../fonts/Inter-Regular.ttf";
+import "../fonts/Inter-SemiBold.ttf";
+
+export struct SuggestionRow {
+    title: string,
+    url: string,
+    // 0 = correspondance faible (gris), 1 = exacte (blanc franc).
+    strength: float,
+}
+
+global Theme {
+    out property <color> background-top: #16171a;
+    out property <color> background-bottom: #0c0d0f;
+    out property <color> pill: #1b1c20;
+    out property <color> pill-border: #2b2d33;
+    out property <color> pill-border-focus: #5a5d68;
+    out property <color> hover: #ffffff14;
+    out property <color> text: #ffffff;
+    out property <color> dim: #8a8c94;
+    out property <color> faint: #5c5e66;
+    out property <length> toolbar-height: 46px;
+    out property <length> row-height: 38px;
+}
+
+// Bouton rond, icône dessinée en traits fins.
+component IconButton inherits Rectangle {
+    in property <string> commands;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> filled;
+    in property <length> stroke-width: 1.6px;
+    callback clicked();
+
+    width: 32px;
+    height: 32px;
+    border-radius: self.height / 2;
+    background: touch.has-hover && root.enabled ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    Path {
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.commands;
+        stroke: !root.enabled ? Theme.faint : touch.has-hover ? Theme.text : #d8d9de;
+        stroke-width: root.stroke-width;
+        fill: root.filled ? Theme.text : transparent;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Le V du logo Veloquin, au trait du logo SVG du projet.
+component Logo inherits Rectangle {
+    width: 18px;
+    height: 18px;
+    Path {
+        viewbox-x: 140;
+        viewbox-y: 110;
+        viewbox-width: 260;
+        viewbox-height: 290;
+        width: parent.width;
+        height: parent.height;
+        commands: "M 156 156 L 256 384 L 372 132 L 318 132 L 256 276 L 204 156 Z";
+        fill: @linear-gradient(135deg, #00F5D4 0%, #00BBF9 50%, #9B5DE5 100%);
+    }
+    Path {
+        viewbox-x: 140;
+        viewbox-y: 110;
+        viewbox-width: 260;
+        viewbox-height: 290;
+        width: parent.width;
+        height: parent.height;
+        commands: "M 378 120 L 392 134 L 364 148 Z";
+        fill: #00F5D4;
+    }
+}
+
+export component VeloquinUi inherits Window {
+    default-font-family: "Inter";
+    default-font-size: 13px;
+    background: Theme.background-bottom;
+
+    in property <string> version;
+    in property <bool> can-go-back;
+    in property <bool> bookmarked;
+    // Texte de la barre : l'adresse de la page, ou ce que l'utilisateur tape.
+    in-out property <string> address;
+    in property <[SuggestionRow]> suggestions;
+    in-out property <int> selected: -1;
+
+    out property <bool> bar-focused: input.has-focus;
+    // Hauteur utile, en pixels logiques : la rangée, plus les suggestions
+    // quand elles sont ouvertes. Le reste de la fenêtre est la page web.
+    out property <length> toolbar-height: Theme.toolbar-height;
+    out property <length> wanted-height: Theme.toolbar-height
+        + (root.panel-open ? root.suggestions.length * Theme.row-height + 10px : 0px);
+
+    property <bool> panel-open: input.has-focus && root.suggestions.length > 0;
+
+    callback back();
+    callback reload();
+    callback toggle-star();
+    // Entrée sans suggestion choisie : adresse ou recherche.
+    callback submit(string);
+    // Le texte de la barre a changé : recalculer les suggestions.
+    callback edited(string);
+    // Ouvrir la suggestion n°.
+    callback choose(int);
+    // Échap : rendre la main à la page.
+    callback escape();
+    callback minimize();
+    callback toggle-maximize();
+    callback close-window();
+    // Glisser la fenêtre depuis une zone vide de la rangée.
+    callback start-drag();
+
+    public function focus-bar() {
+        input.focus();
+        input.select-all();
+    }
+
+    public function leave-bar() {
+        input.clear-focus();
+        root.selected = -1;
+    }
+
+    // Fond de la rangée : dégradé discret, et zone de glisser-déposer.
+    Rectangle {
+        y: 0;
+        height: Theme.toolbar-height;
+        background: @linear-gradient(180deg, Theme.background-top 0%, Theme.background-bottom 100%);
+
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.start-drag();
+                }
+            }
+            double-clicked => { root.toggle-maximize(); }
+        }
+    }
+
+    HorizontalLayout {
+        y: 0;
+        height: Theme.toolbar-height;
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: stretch;
+
+        // Logo et numéro de version.
+        HorizontalLayout {
+            spacing: 7px;
+            padding-right: 6px;
+            horizontal-stretch: 0;
+            VerticalLayout {
+                alignment: center;
+                Logo { }
+            }
+            Text {
+                text: root.version;
+                color: Theme.faint;
+                font-size: 11px;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            IconButton {
+                label: @tr("Back");
+                enabled: root.can-go-back;
+                commands: "M 14.5 5.5 L 8 12 L 14.5 18.5";
+                clicked => { root.back(); }
+            }
+        }
+
+        // Barre unique adresse + recherche, en forme de pilule.
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            pill := Rectangle {
+                height: 32px;
+                border-radius: self.height / 2;
+                background: Theme.pill;
+                border-width: 1px;
+                border-color: input.has-focus ? Theme.pill-border-focus : Theme.pill-border;
+                animate border-color { duration: 120ms; }
+
+                bar-keys := FocusScope {
+                    enabled: false;
+                    capture-key-pressed(event) => {
+                        if (!input.has-focus) {
+                            return reject;
+                        }
+                        if (event.text == Key.DownArrow && root.suggestions.length > 0) {
+                            root.selected = Math.min(root.selected + 1, root.suggestions.length - 1);
+                            return accept;
+                        }
+                        if (event.text == Key.UpArrow && root.suggestions.length > 0) {
+                            root.selected = Math.max(root.selected - 1, -1);
+                            return accept;
+                        }
+                        if (event.text == Key.Return) {
+                            if (root.selected >= 0 && root.selected < root.suggestions.length) {
+                                root.choose(root.selected);
+                            } else {
+                                root.submit(input.text);
+                            }
+                            return accept;
+                        }
+                        if (event.text == Key.Escape) {
+                            root.escape();
+                            return accept;
+                        }
+                        reject
+                    }
+
+                    // Zone de texte qui défile quand l'adresse dépasse.
+                    clip-area := Rectangle {
+                        x: 14px;
+                        width: parent.width - 14px - 36px;
+                        clip: true;
+
+                        property <length> scroll: 0px;
+
+                        Text {
+                            visible: input.text == "" && !input.has-focus;
+                            text: @tr("Search or enter an address");
+                            color: Theme.faint;
+                            vertical-alignment: center;
+                            x: 0;
+                            height: parent.height;
+                        }
+
+                        input := TextInput {
+                            x: Math.min(0px, Math.max(parent.width - self.width, clip-area.scroll));
+                            width: Math.max(parent.width, self.preferred-width + 4px);
+                            height: parent.height;
+                            vertical-alignment: center;
+                            single-line: true;
+                            color: Theme.text;
+                            selection-background-color: #3d5afe99;
+                            selection-foreground-color: Theme.text;
+                            text <=> root.address;
+                            accessible-label: @tr("Address and search bar");
+
+                            edited => {
+                                root.selected = -1;
+                                root.edited(self.text);
+                            }
+                            changed has-focus => {
+                                if (self.has-focus) {
+                                    self.select-all();
+                                } else {
+                                    clip-area.scroll = 0px;
+                                }
+                            }
+                            cursor-position-changed(position) => {
+                                if (position.x + clip-area.scroll < 0px) {
+                                    clip-area.scroll = -position.x;
+                                } else if (position.x + clip-area.scroll > clip-area.width - 2px) {
+                                    clip-area.scroll = clip-area.width - 2px - position.x;
+                                }
+                            }
+                        }
+                    }
+
+                    IconButton {
+                        x: parent.width - self.width - 2px;
+                        width: 30px;
+                        height: 30px;
+                        label: root.bookmarked ? @tr("Remove from bookmarks") : @tr("Add to bookmarks");
+                        filled: root.bookmarked;
+                        stroke-width: 1.4px;
+                        commands: "M 12 3.6 L 14.5 9 L 20.2 9.5 L 15.9 13.3 L 17.2 18.9 L 12 15.9 L 6.8 18.9 L 8.1 13.3 L 3.8 9.5 L 9.5 9 Z";
+                        clicked => { root.toggle-star(); }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            IconButton {
+                label: @tr("Reload");
+                commands: "M 18.4 9 A 7 7 0 1 0 19 12.5 M 19 4.5 L 19 9.2 L 14.3 9.2";
+                clicked => { root.reload(); }
+            }
+        }
+
+        // Fenêtre sans barre de titre : réduire et fermer, très discrets.
+        HorizontalLayout {
+            padding-left: 4px;
+            spacing: 0px;
+            horizontal-stretch: 0;
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    width: 28px;
+                    height: 28px;
+                    label: @tr("Minimize");
+                    stroke-width: 1.2px;
+                    commands: "M 7 12 L 17 12";
+                    clicked => { root.minimize(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    width: 28px;
+                    height: 28px;
+                    label: @tr("Close");
+                    stroke-width: 1.2px;
+                    commands: "M 7.5 7.5 L 16.5 16.5 M 16.5 7.5 L 7.5 16.5";
+                    clicked => { root.close-window(); }
+                }
+            }
+        }
+    }
+
+    // Suggestions de favoris, sous la barre. Plus une ligne est blanche,
+    // plus elle correspond à la saisie.
+    if root.panel-open: Rectangle {
+        y: Theme.toolbar-height;
+        height: root.suggestions.length * Theme.row-height + 10px;
+        background: Theme.background-bottom;
+
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.pill-border;
+        }
+
+        for row[index] in root.suggestions: Rectangle {
+            x: pill.absolute-position.x - root.absolute-position.x;
+            y: 4px + index * Theme.row-height;
+            width: pill.width;
+            height: Theme.row-height;
+            border-radius: 10px;
+            background: index == root.selected || row-touch.has-hover ? Theme.hover : transparent;
+
+            property <float> level: 0.42 + 0.58 * Math.clamp(row.strength, 0, 1);
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 14px;
+                Text {
+                    text: row.title;
+                    font-weight: 600;
+                    color: rgb(255 * level, 255 * level, 255 * level);
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                    max-width: parent.width * 0.6;
+                }
+                Text {
+                    text: row.url;
+                    font-size: 12px;
+                    color: rgb(170 * level, 172 * level, 180 * level);
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+
+            row-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.choose(index); }
+            }
+        }
+    }
+}

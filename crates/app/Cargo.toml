@@ -14,9 +14,13 @@ path = "src/main.rs"
 [dependencies]
 veloquin-core.workspace = true
 veloquin-platform.workspace = true
+veloquin-ui.workspace = true
 servo.workspace = true
 winit.workspace = true
 euclid.workspace = true
 url.workspace = true
 rustls.workspace = true
 log.workspace = true
+glow = "0.17"
+sys-locale = "0.3"
+dirs = "6"
