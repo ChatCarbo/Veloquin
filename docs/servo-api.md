@@ -25,7 +25,8 @@ embarqués), `clipboard`, `js_jit`. Désactivées volontairement : `devtools`
 | Précédent / Recharger | `can_go_back`, `go_back`, `go_forward`, `reload` | Existe |
 | Plantage du rendu | `notify_crashed`, on recharge (décision de ChatCarbo) | Existe |
 | Mode sombre | `WebView::notify_theme_change(Theme::Dark)` | Existe. **Retiré en P1** à la demande de ChatCarbo : forcé, il donnait du texte gris clair sur fond blanc dans les pages sans couleurs propres. Les pages gardent leurs couleurs. |
-| Aucun fichier de config | `Opts { config_dir: None, temporary_storage: false, .. }` | Existe. Sans `config_dir`, cookies, HSTS et cache d'authentification ne sont jamais lus ni écrits sur disque, et le cache HTTP reste en RAM. |
+| Aucun fichier de config | `Opts { config_dir: None, temporary_storage: false, .. }` | Existe. Sans `config_dir`, cookies, HSTS et cache d'authentification ne sont jamais lus ni écrits sur disque. Le cache HTTP, lui, va sur disque depuis la fin de P1 (ligne suivante). |
+| Cache HTTP sur disque, jetable | Préférences `network_http_disk_cache` (chemin de la base SQLite) et `network_http_disk_cache_size` (100 Mo) | Existe. Décision de ChatCarbo (2026-12-05) : le cache disque est permis mais effacé à la fermeture et au démarrage (reste d'un plantage). Dossier à part : `%LOCALAPPDATA%\Veloquin\cache` sous Windows, `~/.cache/veloquin` sous Linux, jamais celui des favoris (`crates/app/src/cache.rs`). `temporary_storage` doit rester à `false` : avec un chemin explicite, Servo désactiverait le cache. Vérifié sous Linux : base et fichiers `-wal`/`-shm` créés, dossier supprimé à la fermeture. |
 
 ## Utilisé en P1
 
@@ -72,6 +73,7 @@ embarqués), `clipboard`, `js_jit`. Désactivées volontairement : `devtools`
 | Cache HTTP en RAM, taille bornée | P5 | Préférences `network_http_cache_size`, `network_http_cache_disabled` ; `NetworkManager::clear_cache()` | Existe (cache en mémoire). |
 | Cookies tiers bloqués | P5 | Aucune préférence trouvée ; `SiteDataManager` sait lister et effacer les cookies. | **À étudier** : `load_web_resource` ne peut pas retirer un en-tête `Cookie`. Patch Servo possible. |
 | User-Agent propre à Veloquin | P1 | Préférence `user_agent` | **Fait en P1** : Servo 0.8 annonce par défaut « rv:153.0 … Firefox/153.0 ». Veloquin envoie « Mozilla/5.0 (plateforme) Servo/0.8.0 Veloquin/version ». |
+| Zoom de la page (− et +, Ctrl+=/−/0) | `WebView::set_page_zoom(f32)`, `WebView::page_zoom()` | Existe. Paliers de 50 % à 300 % (`veloquin_core::zoom`). Le zoom reste le même d'une page à l'autre pendant la session et n'est pas enregistré. |
 | Anti-fingerprinting | après v1 | Rien dans l'API d'embedding | Fork nécessaire (décision fin P2) |
 
 ## Écritures disque repérées dans Servo 0.8.0 (pour P5)
@@ -81,8 +83,9 @@ Lu dans le code source, pas encore mesuré :
 - **`temporary_storage: true` est un piège.** Avec la préférence
   `network_http_disk_cache` vide (défaut), Servo crée alors un cache HTTP
   SQLite `cache.sqlite3` directement dans le dossier temporaire du système
-  (`servo-net`, `disk_cache.rs`, `storage_dir()`). Veloquin le laisse donc à
-  `false` : sans chemin de cache, aucun cache disque.
+  (`servo-net`, `disk_cache.rs`, `storage_dir()`), et avec un chemin
+  explicite il désactive le cache. Veloquin le laisse donc à `false` et
+  donne son propre chemin, effacé au démarrage et à la fermeture.
 - **Stockage web (IndexedDB, etc.).** Sans `config_dir`, `servo-storage`
   crée un dossier temporaire `clientstorage` qui est supprimé presque
   aussitôt (`client_storage.rs`), Servo se rabattant alors sur une base

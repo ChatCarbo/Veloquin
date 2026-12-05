@@ -3,18 +3,20 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Veloquin, phase P1 : fenêtre arrondie sans barre de titre, rangée Slint
-//! (logo et version, Précédent, barre unique avec étoile, Recharger), un
-//! onglet unique Servo et les favoris.
+//! (logo avec la version dessous, − et + pour le zoom, barre unique avec
+//! étoile, Précédent, Recharger), un onglet unique Servo et les favoris.
 //!
 //! Usage : `veloquin [adresse ou recherche]`. Sans argument, ouvre
 //! DuckDuckGo.
 //!
 //! Raccourcis : Ctrl+L, Alt+D ou F6 barre d'adresse ; Alt+← précédent ;
-//! Alt+→ suivant ; F5 ou Ctrl+R recharger ; Ctrl+D étoile.
+//! Alt+→ suivant ; F5 ou Ctrl+R recharger ; Ctrl+D étoile ; Ctrl+= ou Ctrl++
+//! agrandir, Ctrl+− réduire, Ctrl+0 taille normale.
 
 // Pas de console noire derrière la fenêtre en release sous Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod cache;
 mod compose;
 mod keys;
 mod tabs;
@@ -172,11 +174,12 @@ impl AppState {
         let size = window.inner_size();
         let page_context = Rc::new(window_context.offscreen_context(page_size(size, &ui)));
 
-        // Zéro trace : aucun dossier de configuration, donc cookies, HSTS et
-        // cache d'authentification restent en RAM, et pas de cache HTTP sur
-        // disque. Ne PAS activer `temporary_storage` : dans Servo 0.8.0 il
-        // crée justement un cache HTTP SQLite dans le dossier temporaire.
-        // Détails dans docs/servo-api.md.
+        // Aucun dossier de configuration : cookies, HSTS et cache
+        // d'authentification restent en RAM. Seul le cache HTTP va sur disque,
+        // dans un dossier à nous effacé au démarrage et à la fermeture (voir
+        // cache.rs). `temporary_storage` doit rester à false : avec un chemin
+        // explicite, Servo 0.8.0 désactiverait le cache. Détails dans
+        // docs/servo-api.md.
         let opts = Opts {
             config_dir: None,
             temporary_storage: false,
@@ -185,6 +188,8 @@ impl AppState {
         let preferences = Preferences {
             session_history_max_length: KEPT_PAGES,
             user_agent: user_agent(),
+            network_http_disk_cache: cache::prepare(),
+            network_http_disk_cache_size: cache::MAX_SIZE,
             ..Preferences::default()
         };
         let servo = ServoBuilder::default()
@@ -246,6 +251,9 @@ impl AppState {
             }
         }));
         ui.on_reload(with(|s| s.reload()));
+        ui.on_zoom_out(with(|s| s.zoom(veloquin_core::zoom_out)));
+        ui.on_zoom_in(with(|s| s.zoom(veloquin_core::zoom_in)));
+        ui.on_zoom_reset(with(|s| s.zoom(|_| 1.0)));
         ui.on_toggle_star(with(|s| s.toggle_star()));
         ui.on_escape(with(|s| s.leave_bar()));
         ui.on_minimize(with(|s| s.window.set_minimized(true)));
@@ -307,6 +315,17 @@ impl AppState {
     fn reload(&self) {
         if let Some(page) = self.tabs.page() {
             page.reload();
+        }
+    }
+
+    /// Change la taille d'affichage de la page (boutons − et +, Ctrl+−/=/0).
+    fn zoom(&self, next: fn(f32) -> f32) {
+        if let Some(page) = self.tabs.page() {
+            let zoom = next(page.page_zoom());
+            page.set_page_zoom(zoom);
+            self.ui()
+                .set_zoom_percent(veloquin_core::zoom_percent(zoom));
+            self.window.request_redraw();
         }
     }
 
@@ -621,6 +640,29 @@ impl AppState {
             self.reload();
             return true;
         }
+        if ctrl {
+            // Ctrl+= ou Ctrl++ agrandit, Ctrl+− réduit, Ctrl+0 remet à 100 %.
+            // Touches physiques en plus : sur un clavier AZERTY, le 0 de la
+            // rangée des chiffres donne « à » sans Maj.
+            use winit::keyboard::{KeyCode, PhysicalKey};
+            let physical = match event.physical_key {
+                PhysicalKey::Code(code) => Some(code),
+                PhysicalKey::Unidentified(_) => None,
+            };
+            let zoom: Option<fn(f32) -> f32> = match (&event.logical_key, physical) {
+                (Key::Character(c), _) if c == "=" || c == "+" => Some(veloquin_core::zoom_in),
+                (_, Some(KeyCode::NumpadAdd)) => Some(veloquin_core::zoom_in),
+                (Key::Character(c), _) if c == "-" => Some(veloquin_core::zoom_out),
+                (_, Some(KeyCode::NumpadSubtract)) => Some(veloquin_core::zoom_out),
+                (Key::Character(c), _) if c == "0" => Some(|_| 1.0),
+                (_, Some(KeyCode::Digit0 | KeyCode::Numpad0)) => Some(|_| 1.0),
+                _ => None,
+            };
+            if let Some(next) = zoom {
+                self.zoom(next);
+                return true;
+            }
+        }
         let Some(page) = page else {
             return false;
         };
@@ -820,7 +862,13 @@ impl ApplicationHandler<WakerEvent> for App {
                 let gl = state.window_context.glow_gl_api();
                 state.compositor.borrow_mut().destroy(&gl);
             }
+            // Lâcher Servo ferme la base SQLite du cache avant l'effacement.
+            if Rc::strong_count(&state) > 1 {
+                log::warn!("état encore référencé à la fermeture : cache peut-être ouvert");
+            }
+            drop(state);
         }
+        cache::wipe();
     }
 }
 
