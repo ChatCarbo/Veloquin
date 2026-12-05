@@ -26,6 +26,8 @@ jobs:
         run: rustup toolchain install
       - name: Formatage
         run: cargo fmt --all --check
+      - name: fontconfig (polices système de l'interface Slint)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libfontconfig1-dev
       - name: Tests de veloquin-core et veloquin-ui (sans Servo)
         run: cargo test -p veloquin-core -p veloquin-ui
 
