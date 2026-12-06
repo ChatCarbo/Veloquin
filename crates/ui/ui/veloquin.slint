@@ -3,8 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Interface de Veloquin : une seule rangée en haut de la fenêtre.
-// Logo avec la version dessous, − et + (zoom), barre unique avec son étoile,
-// Précédent et Recharger, puis réduire et fermer.
+// Logo avec la version dessous, − et + (zoom), barre unique centrée avec son
+// étoile, Précédent, Recharger et Suivant, puis réduire et fermer. Pendant un
+// chargement, des petits carrés animés défilent en bas de la rangée.
 // Les suggestions de favoris s'ouvrent sous la barre.
 //
 // Les chaînes @tr() sont en anglais ; la traduction française est dans
@@ -33,6 +34,11 @@ global Theme {
     out property <color> warning: #e8a64a;
     out property <length> toolbar-height: 46px;
     out property <length> row-height: 38px;
+    // Largeur maximale de la barre unique (demande de ChatCarbo : moins large).
+    out property <length> bar-max-width: 560px;
+    // Couleur des carrés de l'indicateur de chargement (turquoise du logo).
+    out property <color> accent: #00F5D4;
+    out property <length> square-step: 5px;
 }
 
 // Bouton rond, icône dessinée en traits fins.
@@ -104,6 +110,9 @@ export component VeloquinUi inherits Window {
 
     in property <string> version;
     in property <bool> can-go-back;
+    in property <bool> can-go-forward;
+    // Une page est en cours de chargement : petits carrés animés sous la rangée.
+    in property <bool> loading;
     // Zoom de la page en pourcentage (100 = taille normale).
     in property <int> zoom-percent: 100;
     in property <bool> bookmarked;
@@ -125,6 +134,7 @@ export component VeloquinUi inherits Window {
 
     callback back();
     callback reload();
+    callback forward();
     callback zoom-out();
     callback zoom-in();
     // Clic sur le pourcentage : retour à 100 %.
@@ -168,6 +178,30 @@ export component VeloquinUi inherits Window {
                     root.start-drag();
                 }
             }
+        }
+    }
+
+    // Indicateur de chargement : une ligne de petits carrés en bas de la
+    // rangée, où une traînée turquoise avance de gauche à droite, dans
+    // l'esprit du spinner de la commande gh.
+    property <int> square-count: Math.floor(root.width / Theme.square-step);
+    property <int> phase: 0;
+    loading-timer := Timer {
+        interval: 40ms;
+        running: root.loading;
+        triggered => { root.phase = Math.mod(root.phase + 1, Math.max(root.square-count + 14, 1)); }
+    }
+    if root.loading: Rectangle {
+        y: Theme.toolbar-height - 3px;
+        height: 2px;
+        for i in root.square-count: Rectangle {
+            // Distance derrière la tête de la traînée (0 = tête).
+            property <int> behind: root.phase - i;
+            x: i * Theme.square-step;
+            width: 2px;
+            height: 2px;
+            background: Theme.accent;
+            opacity: self.behind < 0 || self.behind > 12 ? 0 : 1 - self.behind / 13;
         }
     }
 
@@ -249,10 +283,15 @@ export component VeloquinUi inherits Window {
             }
         }
 
+        // Espace libre de part et d'autre de la barre, qui reste centrée et
+        // ne dépasse pas Theme.bar-max-width sur un grand écran.
+        Rectangle { horizontal-stretch: 1; }
+
         // Barre unique adresse + recherche, en forme de pilule.
         VerticalLayout {
             alignment: center;
-            horizontal-stretch: 1;
+            horizontal-stretch: 20;
+            max-width: Theme.bar-max-width;
             pill := Rectangle {
                 height: 32px;
                 border-radius: self.height / 2;
@@ -370,7 +409,9 @@ export component VeloquinUi inherits Window {
             }
         }
 
-        // Précédent et Recharger, côte à côte à droite de la barre.
+        Rectangle { horizontal-stretch: 1; }
+
+        // Précédent, Recharger, Suivant, à droite de la barre.
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
@@ -389,6 +430,17 @@ export component VeloquinUi inherits Window {
                 label: @tr("Reload");
                 commands: "M 18.4 9 A 7 7 0 1 0 19 12.5 M 19 4.5 L 19 9.2 L 14.3 9.2";
                 clicked => { root.reload(); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            IconButton {
+                label: @tr("Forward");
+                enabled: root.can-go-forward;
+                commands: "M 9.5 5.5 L 16 12 L 9.5 18.5";
+                clicked => { root.forward(); }
             }
         }
 
