@@ -7,3 +7,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+url.workspace = true
+log.workspace = true
+# Moteur de Brave (MPL 2.0), format EasyList natif. Sans « single-thread » :
+# le moteur doit pouvoir être compilé dans un thread à part puis remis au
+# thread principal (Send).
+adblock = { version = "=0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+# Mise à jour des listes seulement, jamais pour la navigation (spec : réseau
+# de Servo pour les pages, reqwest pour les listes et les retéléchargements).
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking", "gzip"] }
+
+[dev-dependencies]
+tempfile = "3"

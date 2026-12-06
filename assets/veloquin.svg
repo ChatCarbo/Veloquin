@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <!-- Dégradé principal sombre pour l'icône (Mode sombre OLED) -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141824" />
+      <stop offset="100%" stop-color="#090B10" />
+    </linearGradient>
+
+    <!-- Dégradé néon cyan -> violet électrique pour la vitesse et Rust/Servo -->
+    <linearGradient id="vGrad" x1="15%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#00F5D4" />
+      <stop offset="50%" stop-color="#00BBF9" />
+      <stop offset="100%" stop-color="#9B5DE5" />
+    </linearGradient>
+
+    <!-- Dégradé secondaire subtil pour l'effet "fantôme" / sillage -->
+    <linearGradient id="ghostGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F5D4" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#9B5DE5" stop-opacity="0.05" />
+    </linearGradient>
+
+    <!-- Lueur douce -->
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+
+  <!-- Fond squircle (icône d'application moderne) -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bgGrad)" stroke="#1E2536" stroke-width="4" />
+
+  <!-- Orbite minimaliste (symbolise le web et le mono-onglet) -->
+  <circle cx="256" cy="256" r="164" fill="none" stroke="url(#ghostGrad)" stroke-width="3" stroke-dasharray="180 60 40 60" stroke-linecap="round" />
+
+  <!-- Sillage fantôme (GhostWebView qui s'évanouit) -->
+  <path d="M 148 168 L 236 368 L 324 168 L 284 168 L 236 282 L 188 168 Z" fill="url(#ghostGrad)" transform="translate(-14, -8)" />
+
+  <!-- Lettre V principale : flèche aérodynamique et tranchante -->
+  <g filter="url(#glow)">
+    <path d="M 156 156 L 256 384 L 372 132 L 318 132 L 256 276 L 204 156 Z" fill="url(#vGrad)" />
+  </g>
+
+  <!-- Éclat de vitesse / étincelle au sommet droit du V -->
+  <polygon points="378,120 392,134 364,148" fill="#00F5D4" />
+</svg>
