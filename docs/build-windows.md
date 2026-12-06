@@ -102,8 +102,8 @@ reste optimisé) : `cargo build`, binaire dans `target\debug\veloquin.exe`.
 .\target\release\veloquin.exe "navigateur rust"
 ```
 
-Sans argument, Veloquin ouvre Qwant. Un argument qui ressemble à une
-adresse est ouvert en `https://`, sinon il part en recherche Qwant.
+Sans argument, Veloquin ouvre DuckDuckGo. Un argument qui ressemble à une
+adresse est ouvert en `https://`, sinon il part en recherche DuckDuckGo.
 
 Journal détaillé (utile pour un rapport de bug) :
 
@@ -119,6 +119,21 @@ voir les messages.
 Chaque pull request lance un build Windows sur GitHub Actions. Le binaire
 `veloquin.exe` est téléchargeable 14 jours dans l'onglet **Actions** du dépôt,
 ouvrir le run puis la section **Artifacts**, `veloquin-windows-x86_64`.
+
+## Icône de l'exécutable
+
+`veloquin.exe` embarque l'icône `assets/veloquin.ico` (16 à 256 px), lue
+par `crates/app/build.rs` avec la crate `winresource` ; la fenêtre et la
+barre des tâches la relisent au démarrage. Elle est générée depuis
+`assets/veloquin.svg`. Pour la refaire après un changement du logo (Linux,
+`librsvg2-bin` et ImageMagick) :
+
+```sh
+for s in 16 20 24 32 40 48 64 128 256; do
+  rsvg-convert -w $s -h $s assets/veloquin.svg -o /tmp/$s.png
+done
+convert /tmp/{16,20,24,32,40,48,64,128,256}.png assets/veloquin.ico
+```
 
 ## Problèmes connus
 
