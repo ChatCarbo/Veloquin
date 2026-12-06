@@ -3,14 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Barre unique adresse + recherche : décider si le texte saisi est une
-//! adresse ou une recherche DuckDuckGo.
+//! adresse ou une recherche Qwant.
 
 use url::Url;
 
 /// Page ouverte au démarrage.
-pub const HOME_URL: &str = "https://duckduckgo.com/";
+pub const HOME_URL: &str = "https://www.qwant.com/";
 
-const SEARCH_URL: &str = "https://duckduckgo.com/";
+const SEARCH_URL: &str = "https://www.qwant.com/";
 
 /// Schémas acceptés tels quels quand l'utilisateur les tape explicitement.
 const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file", "about"];
@@ -20,7 +20,7 @@ const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file", "about"];
 /// - URL complète avec un schéma connu : chargée telle quelle.
 /// - Texte sans espace qui ressemble à un nom d'hôte (`exemple.fr`,
 ///   `localhost:8080`, `192.168.1.1`) : préfixé par `https://`.
-/// - Tout le reste : recherche DuckDuckGo.
+/// - Tout le reste : recherche Qwant.
 pub fn resolve(input: &str) -> Url {
     let input = input.trim();
     if input.is_empty() {
@@ -45,7 +45,30 @@ pub fn resolve(input: &str) -> Url {
     search_url(input)
 }
 
-/// URL de recherche DuckDuckGo pour une requête.
+/// La saisie était un nom d'hôte sans schéma, complété en `https://`
+/// (par exemple « hardware.fr »). Si ce site HTTPS échoue (certificat qui ne
+/// couvre pas ce nom, port 443 fermé), on retente une fois en `http://`,
+/// comme les autres navigateurs : le site redirige en général vers sa
+/// bonne adresse HTTPS.
+pub fn https_was_guessed(input: &str) -> bool {
+    let input = input.trim();
+    !input.is_empty()
+        && !input.contains("://")
+        && resolve(input).scheme() == "https"
+        && looks_like_host(input)
+}
+
+/// La même adresse en `http://`, pour le repli ci-dessus.
+pub fn http_fallback(url: &Url) -> Option<Url> {
+    if url.scheme() != "https" {
+        return None;
+    }
+    let mut fallback = url.clone();
+    fallback.set_scheme("http").ok()?;
+    Some(fallback)
+}
+
+/// URL de recherche Qwant pour une requête.
 pub fn search_url(query: &str) -> Url {
     let mut url = Url::parse(SEARCH_URL).expect("URL de recherche valide");
     url.query_pairs_mut().append_pair("q", query);
@@ -115,20 +138,33 @@ mod tests {
     fn recherche() {
         assert_eq!(
             resolve("navigateur rust").as_str(),
-            "https://duckduckgo.com/?q=navigateur+rust"
+            "https://www.qwant.com/?q=navigateur+rust"
         );
-        assert_eq!(resolve("servo").as_str(), "https://duckduckgo.com/?q=servo");
+        assert_eq!(resolve("servo").as_str(), "https://www.qwant.com/?q=servo");
         assert_eq!(
             resolve("c'est quoi 2.5").as_str(),
-            "https://duckduckgo.com/?q=c%27est+quoi+2.5"
+            "https://www.qwant.com/?q=c%27est+quoi+2.5"
         );
+    }
+
+    #[test]
+    fn repli_http() {
+        assert!(https_was_guessed("hardware.fr"));
+        assert!(https_was_guessed(" localhost:8080 "));
+        assert!(!https_was_guessed("https://hardware.fr"));
+        assert!(!https_was_guessed("navigateur rust"));
+        assert_eq!(
+            http_fallback(&resolve("hardware.fr")).unwrap().as_str(),
+            "http://hardware.fr/"
+        );
+        assert!(http_fallback(&resolve("http://a.fr")).is_none());
     }
 
     #[test]
     fn schema_inconnu_devient_recherche() {
         assert_eq!(
             resolve("javascript:alert(1)").as_str(),
-            "https://duckduckgo.com/?q=javascript%3Aalert%281%29"
+            "https://www.qwant.com/?q=javascript%3Aalert%281%29"
         );
     }
 }
