@@ -9,7 +9,7 @@
 //! liens).
 //!
 //! Usage : `veloquin [adresse ou recherche]`. Sans argument, ouvre
-//! Ecosia.
+//! DuckDuckGo.
 //!
 //! Raccourcis : Ctrl+L, Alt+D ou F6 barre d'adresse ; Alt+← précédent ;
 //! Alt+→ suivant ; F5 ou Ctrl+R recharger ; Ctrl+D étoile ; Ctrl+= ou Ctrl++

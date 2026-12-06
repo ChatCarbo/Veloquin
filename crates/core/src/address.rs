@@ -3,14 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Barre unique adresse + recherche : décider si le texte saisi est une
-//! adresse ou une recherche Ecosia.
+//! adresse ou une recherche DuckDuckGo.
 
 use url::Url;
 
-/// Page ouverte au démarrage.
-pub const HOME_URL: &str = "https://www.ecosia.org/";
+// DuckDuckGo (choix de ChatCarbo, 6 décembre 2026) : Qwant répondait souvent
+// HTTP 403 et Ecosia un défi Cloudflare « Confirm you're not a robot » au
+// User-Agent de Servo, qu'ils ne connaissent pas.
 
-const SEARCH_URL: &str = "https://www.ecosia.org/search";
+/// Page ouverte au démarrage.
+pub const HOME_URL: &str = "https://duckduckgo.com/";
+
+const SEARCH_URL: &str = "https://duckduckgo.com/";
 
 /// Schémas acceptés tels quels quand l'utilisateur les tape explicitement.
 const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file", "about"];
@@ -20,7 +24,7 @@ const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file", "about"];
 /// - URL complète avec un schéma connu : chargée telle quelle.
 /// - Texte sans espace qui ressemble à un nom d'hôte (`exemple.fr`,
 ///   `localhost:8080`, `192.168.1.1`) : préfixé par `https://`.
-/// - Tout le reste : recherche Ecosia.
+/// - Tout le reste : recherche DuckDuckGo.
 pub fn resolve(input: &str) -> Url {
     let input = input.trim();
     if input.is_empty() {
@@ -68,7 +72,7 @@ pub fn http_fallback(url: &Url) -> Option<Url> {
     Some(fallback)
 }
 
-/// URL de recherche Ecosia pour une requête.
+/// URL de recherche DuckDuckGo pour une requête.
 pub fn search_url(query: &str) -> Url {
     let mut url = Url::parse(SEARCH_URL).expect("URL de recherche valide");
     url.query_pairs_mut().append_pair("q", query);
@@ -138,15 +142,12 @@ mod tests {
     fn recherche() {
         assert_eq!(
             resolve("navigateur rust").as_str(),
-            "https://www.ecosia.org/search?q=navigateur+rust"
+            "https://duckduckgo.com/?q=navigateur+rust"
         );
-        assert_eq!(
-            resolve("servo").as_str(),
-            "https://www.ecosia.org/search?q=servo"
-        );
+        assert_eq!(resolve("servo").as_str(), "https://duckduckgo.com/?q=servo");
         assert_eq!(
             resolve("c'est quoi 2.5").as_str(),
-            "https://www.ecosia.org/search?q=c%27est+quoi+2.5"
+            "https://duckduckgo.com/?q=c%27est+quoi+2.5"
         );
     }
 
@@ -167,7 +168,7 @@ mod tests {
     fn schema_inconnu_devient_recherche() {
         assert_eq!(
             resolve("javascript:alert(1)").as_str(),
-            "https://www.ecosia.org/search?q=javascript%3Aalert%281%29"
+            "https://duckduckgo.com/?q=javascript%3Aalert%281%29"
         );
     }
 }

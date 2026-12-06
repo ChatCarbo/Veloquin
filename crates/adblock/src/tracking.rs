@@ -117,8 +117,8 @@ mod tests {
     #[test]
     fn garde_l_encodage_des_autres_parametres() {
         assert_eq!(
-            clean("https://www.ecosia.org/search/?q=caf%C3%A9+cr%C3%A8me&msclkid=9"),
-            Some("https://www.ecosia.org/search/?q=caf%C3%A9+cr%C3%A8me".into())
+            clean("https://duckduckgo.com/?q=caf%C3%A9+cr%C3%A8me&msclkid=9"),
+            Some("https://duckduckgo.com/?q=caf%C3%A9+cr%C3%A8me".into())
         );
     }
 
