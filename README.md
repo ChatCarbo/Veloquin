@@ -29,7 +29,7 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 - **No trace kept after closing.** History, cookies and forms live in RAM only. To save memory, the HTTP cache goes to disk while Veloquin runs, then is wiped on close (and again at startup after a crash). The only things kept are your bookmarks, in a small local file, and your finished downloads.
 - **Native blocking.** Ads and trackers are blocked in the network pipeline with EasyList and EasyPrivacy, through Brave's [`adblock`](https://github.com/brave/adblock-rust) crate. No extensions needed.
 - **One bar.** A single bar handles addresses, Qwant search and bookmarks. Type one letter and your bookmarks appear, brighter the better they match.
-- **Ultra minimal UI.** A rounded window with the logo and its version number, − and + buttons for the text size, the bar with a star to save the page, then the Back and Reload arrows. Nothing else.
+- **Ultra minimal UI.** A rounded window with the logo and its version number, − and + buttons for the text size, a centered bar with a star to save the page, then the Back, Reload and Forward arrows. A thin line of small animated squares shows while a page loads. Nothing else.
 - **Fast and frugal.** On-demand rendering, no idle GPU work, soft memory target of about 80 MB at rest.
 
 ## Features (v1.0 scope)
