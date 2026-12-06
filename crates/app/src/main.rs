@@ -167,6 +167,7 @@ impl AppState {
             .with_min_inner_size(LogicalSize::new(480.0, 240.0))
             .with_decorations(false)
             .with_theme(Some(winit::window::Theme::Dark));
+        let attributes = window_style::with_app_icon(attributes);
         let window = event_loop.create_window(attributes)?;
         window_style::round_corners(&window);
 
