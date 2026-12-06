@@ -7,7 +7,7 @@
 //! étoile, Précédent, Recharger), un onglet unique Servo et les favoris.
 //!
 //! Usage : `veloquin [adresse ou recherche]`. Sans argument, ouvre
-//! DuckDuckGo.
+//! Qwant.
 //!
 //! Raccourcis : Ctrl+L, Alt+D ou F6 barre d'adresse ; Alt+← précédent ;
 //! Alt+→ suivant ; F5 ou Ctrl+R recharger ; Ctrl+D étoile ; Ctrl+= ou Ctrl++
