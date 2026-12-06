@@ -6,11 +6,15 @@
 
 <p align="center">
   A minimalist, single-tab web browser written in Rust on the Servo engine.<br>
-  No trace on disk, no ads, no trackers, one bar for everything.
+  No trace kept after closing, no ads, no trackers, one bar for everything.
 </p>
 
 <p align="center">
   <strong>Status: in development. Not usable yet.</strong>
+</p>
+
+<p align="center">
+  English · <a href="README.fr.md">Français</a>
 </p>
 
 ---
@@ -22,10 +26,10 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 ## Principles
 
 - **Single tab.** One page at a time. Links that try to open a new window load in the same view.
-- **Zero trace.** History, cookies, cache and forms live in RAM only and vanish on close. The only thing written to disk is your bookmarks, in a small local file, plus your finished downloads.
+- **No trace kept after closing.** History, cookies and forms live in RAM only. To save memory, the HTTP cache goes to disk while Veloquin runs, then is wiped on close (and again at startup after a crash). The only things kept are your bookmarks, in a small local file, and your finished downloads.
 - **Native blocking.** Ads and trackers are blocked in the network pipeline with EasyList and EasyPrivacy, through Brave's [`adblock`](https://github.com/brave/adblock-rust) crate. No extensions needed.
-- **One bar.** A single bar handles addresses, DuckDuckGo search and bookmarks. Type one letter and your bookmarks appear, brighter the better they match.
-- **Ultra minimal UI.** A rounded window with the logo and version, a Back arrow, the bar with a star to save the page, and a Reload arrow. Nothing else.
+- **One bar.** A single bar handles addresses, Qwant search and bookmarks. Type one letter and your bookmarks appear, brighter the better they match.
+- **Ultra minimal UI.** A rounded window with the logo and its version number, − and + buttons for the text size, a centered bar with a star to save the page, then the Back, Reload and Forward arrows. A thin line of small animated squares shows while a page loads. Nothing else.
 - **Fast and frugal.** On-demand rendering, no idle GPU work, soft memory target of about 80 MB at rest.
 
 ## Features (v1.0 scope)
@@ -35,11 +39,11 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 | Engine | [Servo](https://servo.org) on every platform, through its embedding API |
 | Ad blocking | EasyList, silent, no counter or menu |
 | Anti-tracking | EasyPrivacy, tracking parameters stripped from URLs (`utm_*`, `fbclid`, `gclid`...), third-party cookies blocked |
-| Search | DuckDuckGo |
+| Search | Qwant |
 | Bookmarks | Star to save, fuzzy suggestions from the first letter, stored in a compact versioned binary file (postcard) |
 | Downloads | Automatic resume after a network drop, small popup when done, unfinished files deleted on close |
 | Languages | French and English, following the OS language |
-| Theme | Dark |
+| Look | Charcoal grey interface, pages keep their own colors |
 
 Out of scope for v1.0: extensions, multiple tabs, browsing history, sync, settings screen, light theme. Fingerprint obfuscation (canvas, WebGL, fonts, audio) is planned after v1.0.
 
@@ -90,4 +94,6 @@ veloquin/
 
 Veloquin's source code is licensed under the [Mozilla Public License 2.0](LICENSE), like Servo.
 
-The user interface uses [Slint](https://slint.dev) under its GPL 3.0 license. As a result, distributed Veloquin binaries are covered by the GPL 3.0. Every dependency must stay compatible with the GPL 3.0.
+The user interface uses [Slint](https://slint.dev) under its GPL 3.0 license. As a result, the original source code of this project is under the MPL 2.0, but the compiled and distributed binaries are subject to the terms of the [GNU GPL 3.0](LICENSE-GPLv3.txt), because they include GPL 3.0 components (Slint). Every binary archive ships `LICENSE` (MPL 2.0) and `LICENSE-GPLv3.txt` next to the executable, and every release page repeats this notice. Every dependency must stay compatible with the GPL 3.0.
+
+Veloquin is powered by the [Servo](https://servo.org) engine and uses the open-source [adblock-rust](https://github.com/brave/adblock-rust) filtering engine. It is not an official product of Brave or of the Linux Foundation; Servo and Brave are trademarks of their respective owners.

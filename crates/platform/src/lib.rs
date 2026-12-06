@@ -8,8 +8,10 @@
 //! des événements natifs vers Servo vit ici, pour que le portage Linux puis
 //! Android reste cantonné à ce crate.
 
+pub mod crash_dialog;
 pub mod cursor;
 pub mod input;
 pub mod waker;
+pub mod window_style;
 
 pub use waker::{Waker, WakerEvent};

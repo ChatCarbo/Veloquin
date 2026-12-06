@@ -102,8 +102,8 @@ reste optimisé) : `cargo build`, binaire dans `target\debug\veloquin.exe`.
 .\target\release\veloquin.exe "navigateur rust"
 ```
 
-Sans argument, Veloquin ouvre DuckDuckGo. Un argument qui ressemble à une
-adresse est ouvert en `https://`, sinon il part en recherche DuckDuckGo.
+Sans argument, Veloquin ouvre Qwant. Un argument qui ressemble à une
+adresse est ouvert en `https://`, sinon il part en recherche Qwant.
 
 Journal détaillé (utile pour un rapport de bug) :
 

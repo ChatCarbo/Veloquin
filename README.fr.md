@@ -1,0 +1,99 @@
+<p align="center">
+  <img src="assets/assetslogo.png" alt="Logo de Veloquin">
+</p>
+
+<h1 align="center">Veloquin</h1>
+
+<p align="center">
+  Un navigateur web minimaliste à onglet unique, écrit en Rust sur le moteur Servo.<br>
+  Aucune trace conservée après fermeture, pas de pub, pas de pisteurs, une seule barre pour tout.
+</p>
+
+<p align="center">
+  <strong>État : en développement. Pas encore utilisable.</strong>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · Français
+</p>
+
+---
+
+## Pourquoi Veloquin
+
+La plupart des navigateurs ne cessent de grossir : onglets, menus, synchronisation, extensions, historique. Veloquin prend le chemin inverse. Il ouvre une page à la fois, oublie tout quand on le ferme, bloque nativement la pub et les pisteurs, et se fait oublier.
+
+## Principes
+
+- **Onglet unique.** Une page à la fois. Les liens qui veulent ouvrir une nouvelle fenêtre se chargent dans la même vue.
+- **Aucune trace conservée après fermeture.** Historique, cookies et formulaires restent en RAM. Pour économiser la mémoire, le cache HTTP va sur disque pendant l'utilisation, puis il est effacé à la fermeture (et de nouveau au démarrage après un plantage). Seuls restent vos favoris, dans un petit fichier local, et vos téléchargements terminés.
+- **Blocage natif.** Pubs et pisteurs sont bloqués dans le circuit réseau avec EasyList et EasyPrivacy, grâce à la crate [`adblock`](https://github.com/brave/adblock-rust) de Brave. Aucune extension nécessaire.
+- **Une seule barre.** Une barre unique sert d'adresse, de recherche Qwant et d'accès aux favoris. Tapez une lettre et vos favoris apparaissent, d'autant plus lumineux qu'ils correspondent bien.
+- **Interface ultra sobre.** Une fenêtre arrondie avec le logo et son numéro de version, des boutons − et + pour la taille du texte, la barre centrée avec une étoile pour enregistrer la page, puis les flèches Précédent, Recharger et Suivant. Une fine ligne de petits carrés animés s'affiche pendant le chargement. Rien d'autre.
+- **Rapide et frugal.** Rendu à la demande, pas de travail GPU au repos, cible souple d'environ 80 Mo de RAM au repos.
+
+## Fonctions (périmètre v1.0)
+
+| Domaine | Ce que ça fait |
+| :--- | :--- |
+| Moteur | [Servo](https://servo.org) sur toutes les plateformes, via son API d'embedding |
+| Blocage pub | EasyList, silencieux, sans compteur ni menu |
+| Anti-pistage | EasyPrivacy, paramètres de pistage retirés des URL (`utm_*`, `fbclid`, `gclid`...), cookies tiers bloqués |
+| Recherche | Qwant |
+| Favoris | Étoile pour enregistrer, suggestions approximatives dès la première lettre, fichier binaire compact et versionné (postcard) |
+| Téléchargements | Reprise automatique après une coupure réseau, petite fenêtre à la fin, fichiers inachevés supprimés à la fermeture |
+| Langues | Français et anglais, selon la langue du système |
+| Apparence | Interface gris anthracite, les pages gardent leurs propres couleurs |
+
+Hors périmètre v1.0 : extensions, onglets multiples, historique de navigation, synchronisation, écran de réglages, thème clair. Le brouillage d'empreinte (canvas, WebGL, polices, audio) est prévu après la v1.0.
+
+## Captures d'écran
+
+Les captures et maquettes seront ajoutées au fil de l'interface.
+
+## Plateformes
+
+| Ordre | Plateforme | État |
+| :--- | :--- | :--- |
+| 1 | Windows `x86_64` | En développement |
+| 2 | Linux `x86_64` | Prévu |
+| 3 | Android `arm64-v8a` | Prévu |
+
+## Compilation
+
+Veloquin se compile d'abord sous Windows `x86_64`. Les instructions pas à pas, avec chaque outil à installer, sont dans [docs/build-windows.md](docs/build-windows.md). En bref, une fois Visual Studio Build Tools, Rust, LLVM, CMake, Ninja et uv installés :
+
+```powershell
+git clone https://github.com/ChatCarbo/Veloquin.git veloquin
+cd veloquin
+cargo build --release
+.\target\release\veloquin.exe
+```
+
+La première compilation construit Servo et prend du temps. Chaque pull request compile aussi un binaire Windows sur GitHub Actions, disponible dans les artefacts du run.
+
+La version de Servo et les API de Servo utilisées par Veloquin sont suivies dans [docs/servo-api.md](docs/servo-api.md).
+
+## Organisation du dépôt
+
+```text
+veloquin/
+├── crates/
+│   ├── core/       # onglet unique, WebView fantôme, cycle de vie
+│   ├── adblock/    # blocage des pubs et des pisteurs
+│   ├── download/   # téléchargements avec reprise automatique
+│   ├── ui/         # interface Slint, traductions
+│   ├── platform/   # fenêtres et liens avec le système
+│   └── app/        # binaire principal
+├── filters/        # listes de filtres compilées
+├── docs/           # guide de compilation, notes sur l'API Servo
+└── Cargo.toml
+```
+
+## Licence
+
+Le code source de Veloquin est sous [Mozilla Public License 2.0](LICENSE), comme Servo.
+
+L'interface utilise [Slint](https://slint.dev) sous sa licence GPL 3.0. Le code source original de ce projet est donc sous MPL 2.0, mais les binaires compilés et distribués sont soumis aux termes de la [GNU GPL 3.0](LICENSE-GPLv3.txt), car ils incluent des composants sous GPL 3.0 (Slint). Chaque archive de binaire contient `LICENSE` (MPL 2.0) et `LICENSE-GPLv3.txt` à côté de l'exécutable, et chaque page de release reprend cette mention. Toute dépendance doit rester compatible avec la GPL 3.0.
+
+Veloquin est propulsé par le moteur [Servo](https://servo.org) et utilise le moteur de filtrage open source [adblock-rust](https://github.com/brave/adblock-rust). Ce n'est pas un produit officiel de Brave ni de la Linux Foundation ; Servo et Brave sont des marques de leurs propriétaires respectifs.

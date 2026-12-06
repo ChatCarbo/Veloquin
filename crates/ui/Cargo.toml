@@ -1,5 +1,6 @@
 [package]
 name = "veloquin-ui"
+description = "Interface Slint de Veloquin, dessinée en logiciel et composée au-dessus du rendu Servo."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,3 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+slint.workspace = true
+arboard = { version = "3.6", default-features = false }
+bytemuck = "1"
+
+[build-dependencies]
+slint-build.workspace = true
