@@ -53,3 +53,7 @@ msgstr "Taille normale"
 msgctxt "VeloquinUi"
 msgid "Not secure"
 msgstr "Non sécurisé"
+
+msgctxt "VeloquinUi"
+msgid "Forward"
+msgstr "Suivant"

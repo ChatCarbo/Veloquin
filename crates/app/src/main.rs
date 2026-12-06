@@ -28,7 +28,7 @@ use std::time::Instant;
 
 use euclid::Scale;
 use servo::{
-    CreateNewWebViewRequest, Cursor, OffscreenRenderingContext, Opts, Preferences,
+    CreateNewWebViewRequest, Cursor, LoadStatus, OffscreenRenderingContext, Opts, Preferences,
     RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder, WebViewDelegate,
     WindowRenderingContext,
 };
@@ -264,6 +264,11 @@ impl AppState {
             }
         }));
         ui.on_reload(with(|s| s.reload()));
+        ui.on_forward(with(|s| {
+            if let Some(page) = s.tabs.page().filter(WebView::can_go_forward) {
+                page.go_forward(1);
+            }
+        }));
         ui.on_zoom_out(with(|s| s.zoom(veloquin_core::zoom_out)));
         ui.on_zoom_in(with(|s| s.zoom(veloquin_core::zoom_in)));
         ui.on_zoom_reset(with(|s| s.zoom(|_| 1.0)));
@@ -776,8 +781,17 @@ impl WebViewDelegate for AppState {
         self.show_url(&url);
     }
 
+    fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {
+        self.ui().set_loading(!matches!(
+            status,
+            LoadStatus::Complete | LoadStatus::Stopped
+        ));
+        self.window.request_redraw();
+    }
+
     fn notify_history_changed(&self, webview: WebView, _entries: Vec<Url>, _current: usize) {
         self.ui().set_can_go_back(webview.can_go_back());
+        self.ui().set_can_go_forward(webview.can_go_forward());
         self.window.request_redraw();
     }
 
