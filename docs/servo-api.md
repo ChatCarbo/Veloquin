@@ -38,6 +38,23 @@ embarqués), `clipboard`, `js_jit`. Désactivées volontairement : `devtools`
 | Adresse et titre | `notify_url_changed`, `notify_page_title_changed` | Existe |
 | Mémoire : pages gardées pour Précédent/Suivant | préférence `session_history_max_length` (20 par défaut) via `ServoBuilder::preferences` | Existe. Veloquin la met à 2 : au-delà, Précédent recharge la page au lieu de garder 20 pages vivantes en RAM. |
 
+## Utilisé en P2
+
+| Besoin | API | État |
+| :--- | :--- | :--- |
+| Bloquer pubs et pisteurs | `WebViewDelegate::load_web_resource(webview, WebResourceLoad)`, puis `load.intercept(WebResourceResponse::new(url)).cancel()` | Existe. Appelé pour **chaque** requête, avant tout accès réseau (`servo-net`, `main_fetch`, y compris après chaque redirection). La requête expose URL, méthode, en-têtes, `destination`, référent, `is_for_main_frame` (vrai seulement pour le document de l'onglet, faux pour un `<iframe>`), `is_redirect`. Une requête annulée échoue comme une erreur réseau. Lâcher la `WebResourceLoad` sans rien faire laisse partir la requête. Piège : le type `Destination` n'est pas réexporté par `servo` ; Veloquin lit son `Debug` (« Image », « Script »…) pour le traduire en type EasyList (`crates/adblock/src/lib.rs`). |
+| Coût du blocage | Crate `adblock` 0.13.6 de Brave, EasyList + EasyPrivacy | Mesuré sous Linux (6 décembre 2026, `cargo run --release -p veloquin-adblock --example mesure`) : compilation des deux listes en 0,16 s, moteur enregistré de 6 Mo relu en 8 ms, **4,5 µs par requête**. Négligeable devant le réseau. |
+| Nettoyer les paramètres de pistage des liens | `load_web_resource` sur le document de l'onglet (`is_for_main_frame`, méthode GET) | **Contourné** : `request_navigation` ne dit pas si la navigation vise l'onglet ou un `<iframe>`, et refuser puis recharger l'URL nettoyée aurait envoyé l'onglet vers l'adresse d'un `<iframe>` de pub. Veloquin répond à la place, sans réseau, une page vide qui fait `location.replace(adresse nettoyée)` : couvre liens, formulaires GET et `location =`, sans entrée dans l'historique (Précédent revient à la page d'avant, vérifié). La barre, les favoris et l'adresse de départ sont nettoyés avant le chargement. **Limite** : les redirections HTTP ne sont pas nettoyées, car dans Servo 0.8 une requête redirigée arrive avec l'adresse d'**origine** (`WebResourceRequest::url` vient de `Request::url()`, la première adresse de la liste, au lieu de `current_url()`), donc sans l'adresse de destination. Bogue à signaler à Servo. |
+| Filtres cosmétiques (masquer les emplacements de pub) | `WebView::evaluate_javascript(script, rappel)` à `LoadStatus::HeadParsed` puis `Complete` | **Existe** (point ouvert de la spec levé). Le script ajoute un `<style>` avec les sélecteurs propres au site et renvoie les classes et identifiants présents ; Veloquin y répond par les règles génériques qui les visent (`hidden_class_id_selectors`). Une règle par sélecteur : un sélecteur que Servo ne comprend pas n'invalide pas les autres. **Piège** : appeler `evaluate_javascript` depuis le rappel d'un autre `evaluate_javascript` fait paniquer Servo (`RefCell` déjà emprunté) ; le second script attend le tour de boucle suivant (`crates/app/src/blocking.rs`). Le `UserContentManager` de Servo 0.8 (`add_script`, `add_stylesheet`) existe aussi, mais il est global et ne s'applique qu'au rechargement suivant : il ne convient pas à des règles qui dépendent du site. Les scriptlets anti-adblock ne sont pas injectés en v1.0 (ils demandent les ressources de uBlock Origin). |
+
+Les listes ne passent jamais par le réseau de Servo : elles sont téléchargées
+par `reqwest` (TLS rustls, magasin de certificats du système), dans un
+thread à part, au premier lancement puis une fois par jour au plus. Site
+principal `easylist.to`, miroir GitHub de l'équipe EasyList en secours. Elles
+sont rangées avec le moteur compilé dans `%LOCALAPPDATA%\Veloquin\filters`
+(Windows) ou `~/.local/share/veloquin/filters` (Linux), hors du dossier du
+cache effacé à chaque fermeture.
+
 ## Slint (interface)
 
 - **Version figée à 1.17.1.** Slint 1.18 et 1.19 utilisent `parley` 0.12, qui
@@ -65,8 +82,6 @@ embarqués), `clipboard`, `js_jit`. Désactivées volontairement : `devtools`
 
 | Besoin (spec) | Phase | API trouvée | État |
 | :--- | :--- | :--- | :--- |
-| Bloquer pubs et pisteurs | P2 | `load_web_resource(webview, WebResourceLoad)` + `intercept(WebResourceResponse)` / `cancel()` | Existe. La requête expose URL, méthode, en-têtes, destination, référent, `is_for_main_frame`. |
-| Nettoyer les paramètres de pistage des liens | P2 | `request_navigation(NavigationRequest)` : `allow` / `deny` puis `load` de l'URL nettoyée | Existe, à valider (coût d'un double chargement). |
 | Téléchargements | P3 | Aucune API de téléchargement. `load_web_resource` voit la requête, pas la réponse. | **À contourner** comme prévu : retéléchargement `reqwest`. Détection des `Content-Disposition` à étudier. |
 | `WebViewBuilder::cookies_session_only()` (spec 4) | P3/P5 | N'existe pas | **Inutile** : sans `config_dir`, tous les cookies restent en RAM. |
 | `shutdown()` du `WebView` fantôme | P3 | Pas de méthode. Un `WebView` est détruit quand sa dernière poignée est lâchée (`notify_closed`). | **À contourner** : lâcher la poignée + timeout + rechargement si blocage. |

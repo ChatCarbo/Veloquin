@@ -15,6 +15,7 @@ path = "src/main.rs"
 veloquin-core.workspace = true
 veloquin-platform.workspace = true
 veloquin-ui.workspace = true
+veloquin-adblock.workspace = true
 servo.workspace = true
 winit.workspace = true
 euclid.workspace = true
@@ -24,3 +25,5 @@ log.workspace = true
 glow = "0.17"
 sys-locale = "0.3"
 dirs = "6"
+# En-têtes des réponses interceptées (même version que Servo).
+http = "1"

@@ -37,7 +37,7 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 | Area | What it does |
 | :--- | :--- |
 | Engine | [Servo](https://servo.org) on every platform, through its embedding API |
-| Ad blocking | EasyList, silent, no counter or menu |
+| Ad blocking | EasyList, in the network pipeline plus hiding of empty ad slots, silent, no counter or menu |
 | Anti-tracking | EasyPrivacy, tracking parameters stripped from URLs (`utm_*`, `fbclid`, `gclid`...), third-party cookies blocked |
 | Search | Qwant |
 | Bookmarks | Star to save, fuzzy suggestions from the first letter, stored in a compact versioned binary file (postcard) |
@@ -85,7 +85,7 @@ veloquin/
 │   ├── ui/         # Slint interface, translations
 │   ├── platform/   # windowing and OS bindings
 │   └── app/        # main binary
-├── filters/        # compiled filter lists
+├── filters/        # notes only: lists are downloaded at first launch
 ├── docs/           # build guide, Servo API notes
 └── Cargo.toml
 ```

@@ -37,7 +37,7 @@ La plupart des navigateurs ne cessent de grossir : onglets, menus, synchronisati
 | Domaine | Ce que ça fait |
 | :--- | :--- |
 | Moteur | [Servo](https://servo.org) sur toutes les plateformes, via son API d'embedding |
-| Blocage pub | EasyList, silencieux, sans compteur ni menu |
+| Blocage pub | EasyList, dans le circuit réseau et par masquage des emplacements vides, silencieux, sans compteur ni menu |
 | Anti-pistage | EasyPrivacy, paramètres de pistage retirés des URL (`utm_*`, `fbclid`, `gclid`...), cookies tiers bloqués |
 | Recherche | Qwant |
 | Favoris | Étoile pour enregistrer, suggestions approximatives dès la première lettre, fichier binaire compact et versionné (postcard) |
@@ -85,7 +85,7 @@ veloquin/
 │   ├── ui/         # interface Slint, traductions
 │   ├── platform/   # fenêtres et liens avec le système
 │   └── app/        # binaire principal
-├── filters/        # listes de filtres compilées
+├── filters/        # notes seulement : listes téléchargées au 1er lancement
 ├── docs/           # guide de compilation, notes sur l'API Servo
 └── Cargo.toml
 ```

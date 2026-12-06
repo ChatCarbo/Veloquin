@@ -2,9 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Veloquin, phase P1 : fenêtre arrondie sans barre de titre, rangée Slint
+//! Veloquin, phase P2 : fenêtre arrondie sans barre de titre, rangée Slint
 //! (logo avec la version dessous, − et + pour le zoom, barre unique avec
-//! étoile, Précédent, Recharger), un onglet unique Servo et les favoris.
+//! étoile, Précédent, Recharger), un onglet unique Servo, les favoris, et le
+//! blocage des pubs et des pisteurs (EasyList, EasyPrivacy, nettoyage des
+//! liens).
 //!
 //! Usage : `veloquin [adresse ou recherche]`. Sans argument, ouvre
 //! Qwant.
@@ -16,6 +18,7 @@
 // Pas de console noire derrière la fenêtre en release sous Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod blocking;
 mod cache;
 mod compose;
 mod keys;
@@ -28,9 +31,9 @@ use std::time::Instant;
 
 use euclid::Scale;
 use servo::{
-    CreateNewWebViewRequest, Cursor, LoadStatus, OffscreenRenderingContext, Opts, Preferences,
-    RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder, WebViewDelegate,
-    WindowRenderingContext,
+    CreateNewWebViewRequest, Cursor, EventLoopWaker, LoadStatus, OffscreenRenderingContext, Opts,
+    Preferences, RenderingContext, Servo, ServoBuilder, WebResourceLoad, WebResourceResponse,
+    WebView, WebViewBuilder, WebViewDelegate, WindowRenderingContext,
 };
 use url::Url;
 use veloquin_core::Bookmarks;
@@ -44,6 +47,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
+use crate::blocking::Blocking;
 use crate::compose::Compositor;
 use crate::tabs::{OpenInPage, TabManager};
 
@@ -128,6 +132,8 @@ struct AppState {
     ui: UiLayer,
     compositor: RefCell<Compositor>,
     tabs: TabManager,
+    /// Blocage pub et anti-pistage.
+    blocking: Rc<Blocking>,
     bookmarks: RefCell<Bookmarks>,
     /// Index des favoris affichés en suggestion, dans l'ordre affiché.
     suggested: RefCell<Vec<usize>>,
@@ -204,6 +210,7 @@ impl AppState {
             dom_webrtc_transceiver_enabled: false,
             ..Preferences::default()
         };
+        let filters_waker = waker.clone_box();
         let servo = ServoBuilder::default()
             .opts(opts)
             .preferences(preferences)
@@ -212,6 +219,10 @@ impl AppState {
         // Installe le logger global (env_logger, lu dans RUST_LOG) : ne pas
         // en installer un autre avant, sinon Servo panique.
         servo.setup_logging();
+
+        // Relit le moteur de filtres enregistré (quelques millisecondes) et
+        // lance la mise à jour des listes en arrière-plan.
+        let blocking = Rc::new(Blocking::start(filters_waker, user_agent()));
 
         let bookmarks = load_bookmarks();
         let suggestions = Rc::new(VecModel::default());
@@ -226,6 +237,7 @@ impl AppState {
             ui,
             compositor: RefCell::new(Compositor::new()),
             tabs: TabManager::default(),
+            blocking,
             bookmarks: RefCell::new(bookmarks),
             suggested: RefCell::new(Vec::new()),
             suggestions,
@@ -307,6 +319,7 @@ impl AppState {
     }
 
     fn open(self: &Rc<Self>, url: Url, focus_bar: bool) {
+        let url = blocking::clean(url);
         let webview = WebViewBuilder::new(&self.servo, self.page_context.clone())
             .url(url.clone())
             .hidpi_scale_factor(Scale::new(self.window.scale_factor() as f32))
@@ -323,6 +336,7 @@ impl AppState {
 
     /// Charge une URL dans l'onglet unique et rend la main à la page.
     fn load(&self, url: Url) {
+        let url = blocking::clean(url);
         if let Some(page) = self.tabs.page() {
             page.load(url.clone());
             self.show_url(&url);
@@ -781,7 +795,14 @@ impl WebViewDelegate for AppState {
         self.show_url(&url);
     }
 
-    fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {
+    fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
+        match status {
+            LoadStatus::Started => self.blocking.page_started(),
+            LoadStatus::HeadParsed | LoadStatus::Complete => {
+                self.blocking.inject_cosmetics(&webview);
+            }
+            LoadStatus::Stopped => {}
+        }
         self.ui().set_loading(!matches!(
             status,
             LoadStatus::Complete | LoadStatus::Stopped
@@ -839,6 +860,39 @@ impl WebViewDelegate for AppState {
         self.tabs.catch_popup(request, &self.page_context, target);
     }
 
+    /// Chaque requête de la page passe ici avant de partir sur le réseau.
+    fn load_web_resource(&self, webview: WebView, load: WebResourceLoad) {
+        let request = load.request();
+        log::trace!(
+            "requête {:?} {} (page : {}, redirection : {})",
+            request.destination,
+            request.url,
+            request.is_for_main_frame,
+            request.is_redirect
+        );
+        if request.is_for_main_frame {
+            // La page elle-même n'est jamais bloquée, mais un lien porteur de
+            // paramètres de pistage est nettoyé. Les redirections HTTP ne le
+            // sont pas : Servo 0.8 donne alors l'adresse d'origine, pas celle
+            // de destination (docs/servo-api.md).
+            if request.method.as_str() == "GET"
+                && let Some(cleaned) = veloquin_adblock::clean_url(request.url.as_url())
+            {
+                log::debug!("paramètres de pistage retirés : {}", request.url);
+                let url = request.url.as_url().clone();
+                let mut intercepted = load.intercept(blocking::redirect_response(url));
+                intercepted.send_body_data(blocking::redirect_body(&cleaned));
+                intercepted.finish();
+            }
+            return;
+        }
+        if self.blocking.should_block(&webview, load.request()) {
+            let url = load.request().url.as_url().clone();
+            load.intercept(WebResourceResponse::new(url)).cancel();
+        }
+        // Sinon, la requête lâchée part normalement.
+    }
+
     /// Décision de ChatCarbo : un plantage du rendu recharge la page.
     fn notify_crashed(&self, webview: WebView, reason: String, _backtrace: Option<String>) {
         log::error!("Le rendu a planté ({reason}), rechargement de la page.");
@@ -881,6 +935,7 @@ impl ApplicationHandler<WakerEvent> for App {
         if let App::Running(state) = self {
             state.servo.spin_event_loop();
             state.tabs.collect_popup();
+            state.blocking.poll();
         }
     }
 
@@ -888,6 +943,7 @@ impl ApplicationHandler<WakerEvent> for App {
         if let App::Running(state) = self {
             state.servo.spin_event_loop();
             state.tabs.collect_popup();
+            state.blocking.poll();
             state.handle_window_event(event_loop, event);
         }
     }
