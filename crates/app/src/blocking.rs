@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Blocage pub branché sur Servo (phase P2).
+//! Blocage pub, commun aux deux moteurs (phases P2 et P2b).
 //!
 //! - Au démarrage, le moteur compilé lors d'un lancement précédent est relu
 //!   (quelques millisecondes), puis un thread met les listes à jour si elles
@@ -10,9 +10,10 @@
 //!   tout premier lancement, les pages s'affichent sans blocage le temps du
 //!   téléchargement (quelques secondes) : jamais d'attente devant la
 //!   fenêtre.
-//! - Chaque requête passe par `WebViewDelegate::load_web_resource` : une
-//!   requête bloquée reçoit une réponse interceptée puis annulée, la page la
-//!   voit échouer comme une erreur réseau.
+//! - Avec Servo, chaque requête passe par `WebViewDelegate::load_web_resource` :
+//!   une requête bloquée reçoit une réponse interceptée puis annulée, la page
+//!   la voit échouer comme une erreur réseau. Avec la WebView de secours, par
+//!   `WebResourceRequested` (voir `veloquin-webview`), même moteur de filtres.
 //! - Filtres cosmétiques : voir `veloquin_adblock::cosmetic`.
 //!
 //! Le blocage est silencieux : ni compteur, ni menu, ni liste (spec).
@@ -22,11 +23,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use servo::{EventLoopWaker, JSValue, WebView};
+use servo::{EventLoopWaker, WebView};
 use url::Url;
 use veloquin_adblock::cosmetic::{hide_css, page_script, parse_collected};
 use veloquin_adblock::lists::{self, FilterStore};
 use veloquin_adblock::{AdBlocker, PageCosmetics, ResourceKind};
+use veloquin_core::Engine;
 
 pub struct Blocking {
     engine: RefCell<Option<Rc<AdBlocker>>>,
@@ -38,7 +40,7 @@ pub struct Blocking {
     generation: Cell<u64>,
     /// Scripts à exécuter au prochain tour : Servo 0.8 panique si l'on
     /// appelle `evaluate_javascript` depuis le rappel d'un autre script.
-    pending_scripts: RefCell<Vec<(WebView, String)>>,
+    pending_scripts: RefCell<Vec<String>>,
     blocked: Cell<u64>,
 }
 
@@ -94,11 +96,14 @@ impl Blocking {
     }
 
     /// À appeler à chaque tour de boucle, après celui de Servo : prend le
-    /// moteur mis à jour et lance les scripts en attente.
-    pub fn poll(&self) {
+    /// moteur mis à jour et lance les scripts en attente dans la page
+    /// affichée.
+    pub fn poll(&self, page: Option<&dyn Engine>) {
         let scripts = std::mem::take(&mut *self.pending_scripts.borrow_mut());
-        for (webview, script) in scripts {
-            webview.evaluate_javascript(script, |_| {});
+        if let Some(page) = page {
+            for script in scripts {
+                page.run_script(script, Box::new(|_| {}));
+            }
         }
         match self.updates.try_recv() {
             Ok(blocker) => {
@@ -113,11 +118,8 @@ impl Blocking {
         self.engine.borrow().clone()
     }
 
-    /// Décide du sort d'une requête de la page.
+    /// Décide du sort d'une requête d'une page Servo.
     pub fn should_block(&self, page: &WebView, request: &servo::WebResourceRequest) -> bool {
-        let Some(engine) = self.engine() else {
-            return false;
-        };
         let kind = ResourceKind::from_destination(
             &format!("{:?}", request.destination),
             request.is_for_main_frame,
@@ -127,11 +129,20 @@ impl Blocking {
             .as_ref()
             .map(|url| url.as_url().clone())
             .or_else(|| page.url());
-        let block = engine.should_block(request.url.as_url(), source.as_ref(), kind);
+        self.should_block_url(request.url.as_url(), source.as_ref(), kind)
+    }
+
+    /// Décide du sort d'une requête, quel que soit le moteur : `url` est
+    /// demandée par la page `source`.
+    pub fn should_block_url(&self, url: &Url, source: Option<&Url>, kind: ResourceKind) -> bool {
+        let Some(engine) = self.engine() else {
+            return false;
+        };
+        let block = engine.should_block(url, source, kind);
         if block {
             let count = self.blocked.get() + 1;
             self.blocked.set(count);
-            log::debug!("bloqué ({count}) : {}", request.url);
+            log::debug!("bloqué ({count}) : {url}");
         }
         block
     }
@@ -145,11 +156,11 @@ impl Blocking {
     /// Le `<head>` est lu (ou la page a fini de charger) : injecte les
     /// filtres cosmétiques, puis les règles génériques qui visent les classes
     /// et identifiants présents dans la page.
-    pub fn inject_cosmetics(self: &Rc<Self>, webview: &WebView) {
+    pub fn inject_cosmetics(self: &Rc<Self>, page: &dyn Engine) {
         let Some(engine) = self.engine() else {
             return;
         };
-        let Some(url) = webview.url() else {
+        let Some(url) = page.url() else {
             return;
         };
         let (cosmetics, css) = {
@@ -170,35 +181,30 @@ impl Blocking {
         let script = page_script(&css, cosmetics.generic_allowed);
         let generation = self.generation.get();
         let this = Rc::downgrade(self);
-        let target = webview.clone();
-        webview.evaluate_javascript(script, move |result| {
-            let Some(this) = this.upgrade() else { return };
-            if this.generation.get() != generation {
-                return;
-            }
-            let collected = match result {
-                Ok(JSValue::String(collected)) => collected,
-                Ok(_) => return,
-                Err(error) => {
-                    log::debug!("filtres cosmétiques non injectés : {error:?}");
+        page.run_script(
+            script,
+            Box::new(move |collected| {
+                let Some(this) = this.upgrade() else { return };
+                if this.generation.get() != generation {
                     return;
                 }
-            };
-            let (classes, ids) = parse_collected(&collected);
-            if classes.is_empty() && ids.is_empty() {
-                return;
-            }
-            let selectors = engine.generic_selectors(&classes, &ids, &cosmetics);
-            log::debug!(
-                "cosmétique {url} : {} propres au site, {} génériques",
-                cosmetics.hide_selectors.len(),
-                selectors.len()
-            );
-            if !selectors.is_empty() {
-                let script = page_script(&hide_css(&selectors), false);
-                this.pending_scripts.borrow_mut().push((target, script));
-            }
-        });
+                let Some(collected) = collected else { return };
+                let (classes, ids) = parse_collected(&collected);
+                if classes.is_empty() && ids.is_empty() {
+                    return;
+                }
+                let selectors = engine.generic_selectors(&classes, &ids, &cosmetics);
+                log::debug!(
+                    "cosmétique {url} : {} propres au site, {} génériques",
+                    cosmetics.hide_selectors.len(),
+                    selectors.len()
+                );
+                if !selectors.is_empty() {
+                    let script = page_script(&hide_css(&selectors), false);
+                    this.pending_scripts.borrow_mut().push(script);
+                }
+            }),
+        );
     }
 }
 

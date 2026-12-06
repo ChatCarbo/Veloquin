@@ -6,12 +6,13 @@ members = [
     "crates/download",
     "crates/ui",
     "crates/platform",
+    "crates/webview",
     "crates/app",
 ]
 default-members = ["crates/app"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MPL-2.0"
@@ -24,6 +25,7 @@ veloquin-adblock = { path = "crates/adblock" }
 veloquin-download = { path = "crates/download" }
 veloquin-ui = { path = "crates/ui" }
 veloquin-platform = { path = "crates/platform" }
+veloquin-webview = { path = "crates/webview" }
 
 # Servo, version figée par jalon (voir docs/servo-api.md).
 # Sans devtools (serveur TCP de débogage) ni multiprocess : le strict minimum.

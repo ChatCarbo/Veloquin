@@ -57,3 +57,7 @@ msgstr "Non sécurisé"
 msgctxt "VeloquinUi"
 msgid "Forward"
 msgstr "Suivant"
+
+msgctxt "EngineButton"
+msgid "Switch engine (current: {})"
+msgstr "Changer de moteur (actuel : {})"

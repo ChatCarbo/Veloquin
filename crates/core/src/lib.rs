@@ -5,13 +5,18 @@
 //! Cœur de Veloquin : logique indépendante de la plateforme et de Servo.
 //!
 //! Résolution de la saisie (adresse ou recherche), favoris et recherche
-//! approximative. Le `GhostWebView` arrive en P3.
+//! approximative, couche « moteur » commune à Servo et à la WebView de
+//! secours. Le `GhostWebView` arrive en P3.
 
 pub mod address;
 pub mod bookmarks;
+pub mod engine;
 pub mod fuzzy;
+pub mod resource;
 pub mod zoom;
 
 pub use address::{HOME_URL, http_fallback, https_was_guessed, resolve};
 pub use bookmarks::{Bookmark, BookmarkError, Bookmarks, Suggestion};
+pub use engine::{Engine, EngineKind, ScriptCallback};
+pub use resource::ResourceKind;
 pub use zoom::{zoom_in, zoom_out, zoom_percent};

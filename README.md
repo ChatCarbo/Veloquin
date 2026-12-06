@@ -29,14 +29,15 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 - **No trace kept after closing.** History, cookies and forms live in RAM only. To save memory, the HTTP cache goes to disk while Veloquin runs, then is wiped on close (and again at startup after a crash). The only things kept are your bookmarks, in a small local file, and your finished downloads.
 - **Native blocking.** Ads and trackers are blocked in the network pipeline with EasyList and EasyPrivacy, through Brave's [`adblock`](https://github.com/brave/adblock-rust) crate. No extensions needed.
 - **One bar.** A single bar handles addresses, DuckDuckGo search and bookmarks. Type one letter and your bookmarks appear, brighter the better they match.
-- **Ultra minimal UI.** A rounded window with the logo and its version number, − and + buttons for the text size, a centered bar with a star to save the page, then the Back, Reload and Forward arrows. A thin line of small animated squares shows while a page loads. Nothing else.
+- **Ultra minimal UI.** A rounded window with the logo and its version number, − and + buttons for the text size, a centered bar with a star to save the page, then the Back, Reload and Forward arrows, and a small engine icon. A thin line of small animated squares shows while a page loads. Nothing else.
 - **Fast and frugal.** On-demand rendering, no idle GPU work, soft memory target of about 80 MB at rest.
 
 ## Features (v1.0 scope)
 
 | Area | What it does |
 | :--- | :--- |
-| Engine | [Servo](https://servo.org) on every platform, through its embedding API |
+| Engine | [Servo](https://servo.org) on every platform, through its embedding API, by default at every launch |
+| Fallback engine | The system WebView (WebView2 on Windows, through [wry](https://github.com/tauri-apps/wry)) for sites that don't work with Servo yet. Only when you click the engine icon (its tooltip names the active engine); switching wipes everything but the page address, bookmarks are kept. Private mode, ad blocking and link cleaning still apply |
 | Ad blocking | EasyList, in the network pipeline plus hiding of empty ad slots, silent, no counter or menu |
 | Anti-tracking | EasyPrivacy, tracking parameters stripped from URLs (`utm_*`, `fbclid`, `gclid`...), third-party cookies blocked |
 | Search | DuckDuckGo |
@@ -84,6 +85,7 @@ veloquin/
 │   ├── download/   # downloads with automatic resume
 │   ├── ui/         # Slint interface, translations
 │   ├── platform/   # windowing and OS bindings
+│   ├── webview/    # fallback engine: system WebView (wry)
 │   └── app/        # main binary
 ├── filters/        # notes only: lists are downloaded at first launch
 ├── docs/           # build guide, Servo API notes
@@ -96,4 +98,4 @@ Veloquin's source code is licensed under the [Mozilla Public License 2.0](LICENS
 
 The user interface uses [Slint](https://slint.dev) under its GPL 3.0 license. As a result, the original source code of this project is under the MPL 2.0, but the compiled and distributed binaries are subject to the terms of the [GNU GPL 3.0](LICENSE-GPLv3.txt), because they include GPL 3.0 components (Slint). Every binary archive ships `LICENSE` (MPL 2.0) and `LICENSE-GPLv3.txt` next to the executable, and every release page repeats this notice. Every dependency must stay compatible with the GPL 3.0.
 
-Veloquin is powered by the [Servo](https://servo.org) engine and uses the open-source [adblock-rust](https://github.com/brave/adblock-rust) filtering engine. It is not an official product of Brave or of the Linux Foundation; Servo and Brave are trademarks of their respective owners.
+Veloquin is powered by the [Servo](https://servo.org) engine, can fall back on the system WebView through [wry](https://github.com/tauri-apps/wry), and uses the open-source [adblock-rust](https://github.com/brave/adblock-rust) filtering engine. It is not an official product of Brave or of the Linux Foundation; Servo and Brave are trademarks of their respective owners.

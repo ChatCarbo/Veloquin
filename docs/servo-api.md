@@ -91,6 +91,7 @@ cache effacé à chaque fermeture.
 | Avertissement http | Rien côté Servo : `url.scheme() == "http"` | « Non sécurisé » en orange au début de la barre pour toute page en http, en particulier après le repli automatique d'un https deviné qui a échoué (décision de ChatCarbo). |
 | Zoom de la page (− et +, Ctrl+=/−/0) | `WebView::set_page_zoom(f32)`, `WebView::page_zoom()` | Existe. Paliers de 50 % à 300 % (`veloquin_core::zoom`). Le zoom reste le même d'une page à l'autre pendant la session et n'est pas enregistré. |
 | Anti-fingerprinting | après v1 | Rien dans l'API d'embedding | Fork nécessaire (décision fin P2) |
+| Tout oublier à la bascule vers la WebView de secours | P2b | `servo.site_data_manager()` : `site_data(StorageType::all())`, `clear_site_data(..)`, `clear_cookies(None)` ; `servo.network_manager().clear_cache()` | **Fait en P2b** (`AppState::forget_servo_data`). Voir docs/webview.md. |
 
 ## Écritures disque repérées dans Servo 0.8.0 (pour P5)
 

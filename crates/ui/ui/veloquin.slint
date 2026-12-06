@@ -4,7 +4,8 @@
 
 // Interface de Veloquin : une seule rangée en haut de la fenêtre.
 // Logo avec la version dessous, − et + (zoom), barre unique centrée avec son
-// étoile, Précédent, Recharger et Suivant, puis réduire et fermer. Pendant un
+// étoile, Précédent, Recharger et Suivant, l'icône « moteur », puis réduire
+// et fermer. Pendant un
 // chargement, des petits carrés animés défilent en bas de la rangée.
 // Les suggestions de favoris s'ouvrent sous la barre.
 //
@@ -103,6 +104,65 @@ component Logo inherits Rectangle {
     }
 }
 
+// Icône « moteur » (dessin maison, sans logo de Servo ni de WebView) :
+// bascule entre Servo et la WebView du système. Au survol, une infobulle
+// donne le nom du moteur actif, à gauche de l'icône. En mode secours,
+// l'icône prend la couleur d'accent : on voit qu'on n'est pas sur Servo.
+component EngineButton inherits Rectangle {
+    in property <string> engine-name;
+    in property <bool> fallback;
+    callback clicked();
+
+    width: 32px;
+    height: 32px;
+    border-radius: self.height / 2;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: @tr("Switch engine (current: {})", root.engine-name);
+    accessible-action-default => { root.clicked(); }
+
+    Path {
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        // Bloc moteur : carter, culasse, admission à gauche.
+        commands: "M 6 9 L 9 9 L 9 7 L 15 7 L 17 9 L 20 9 L 20 15 L 17 15 L 15 17 L 6 17 Z M 3 10 L 3 16 M 3 13 L 6 13 M 10 4 L 14 4 M 12 4 L 12 7";
+        stroke: root.fallback ? Theme.accent : touch.has-hover ? Theme.text : #d8d9de;
+        stroke-width: 1.4px;
+        fill: transparent;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    // Infobulle : texte seul, le nom du moteur.
+    tip := Rectangle {
+        property <length> pad: 8px;
+        x: -self.width - 6px;
+        y: (parent.height - self.height) / 2;
+        width: tip-text.preferred-width + 2 * self.pad;
+        height: 22px;
+        border-radius: 6px;
+        background: Theme.pill;
+        border-width: 1px;
+        border-color: Theme.pill-border;
+        opacity: touch.has-hover ? 1 : 0;
+        animate opacity { duration: 120ms; delay: 250ms; }
+
+        tip-text := Text {
+            text: root.engine-name;
+            color: Theme.text;
+            font-size: 11px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
 export component VeloquinUi inherits Window {
     default-font-family: "Inter";
     default-font-size: 13px;
@@ -118,6 +178,11 @@ export component VeloquinUi inherits Window {
     in property <bool> bookmarked;
     // La page est en http : « Non sécurisé » s'affiche dans la barre.
     in property <bool> insecure;
+    // Moteur de la page : son nom (infobulle), s'il est celui de secours, et
+    // si la bascule est possible ici (WebView2 présent sous Windows).
+    in property <string> engine-name: "Servo";
+    in property <bool> fallback-engine;
+    in property <bool> engine-switch-available;
     // Texte de la barre : l'adresse de la page, ou ce que l'utilisateur tape.
     in-out property <string> address;
     in property <[SuggestionRow]> suggestions;
@@ -155,6 +220,9 @@ export component VeloquinUi inherits Window {
     // l'agrandit, détecté côté Rust : sous Windows, le déplacement avale le
     // second clic).
     callback start-drag();
+    // Clic sur l'icône « moteur » : bascule entre Servo et la WebView du
+    // système. Tout est effacé sauf l'adresse de la page.
+    callback switch-engine();
 
     public function focus-bar() {
         input.focus();
@@ -441,6 +509,17 @@ export component VeloquinUi inherits Window {
                 enabled: root.can-go-forward;
                 commands: "M 9.5 5.5 L 16 12 L 9.5 18.5";
                 clicked => { root.forward(); }
+            }
+        }
+
+        // Bascule de moteur, juste après les flèches.
+        if root.engine-switch-available: VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            EngineButton {
+                engine-name: root.engine-name;
+                fallback: root.fallback-engine;
+                clicked => { root.switch-engine(); }
             }
         }
 
