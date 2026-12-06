@@ -3,14 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Barre unique adresse + recherche : décider si le texte saisi est une
-//! adresse ou une recherche Qwant.
+//! adresse ou une recherche Ecosia.
 
 use url::Url;
 
 /// Page ouverte au démarrage.
-pub const HOME_URL: &str = "https://www.qwant.com/";
+pub const HOME_URL: &str = "https://www.ecosia.org/";
 
-const SEARCH_URL: &str = "https://www.qwant.com/";
+const SEARCH_URL: &str = "https://www.ecosia.org/search";
 
 /// Schémas acceptés tels quels quand l'utilisateur les tape explicitement.
 const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file", "about"];
@@ -20,7 +20,7 @@ const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file", "about"];
 /// - URL complète avec un schéma connu : chargée telle quelle.
 /// - Texte sans espace qui ressemble à un nom d'hôte (`exemple.fr`,
 ///   `localhost:8080`, `192.168.1.1`) : préfixé par `https://`.
-/// - Tout le reste : recherche Qwant.
+/// - Tout le reste : recherche Ecosia.
 pub fn resolve(input: &str) -> Url {
     let input = input.trim();
     if input.is_empty() {
@@ -68,7 +68,7 @@ pub fn http_fallback(url: &Url) -> Option<Url> {
     Some(fallback)
 }
 
-/// URL de recherche Qwant pour une requête.
+/// URL de recherche Ecosia pour une requête.
 pub fn search_url(query: &str) -> Url {
     let mut url = Url::parse(SEARCH_URL).expect("URL de recherche valide");
     url.query_pairs_mut().append_pair("q", query);
@@ -138,12 +138,15 @@ mod tests {
     fn recherche() {
         assert_eq!(
             resolve("navigateur rust").as_str(),
-            "https://www.qwant.com/?q=navigateur+rust"
+            "https://www.ecosia.org/search?q=navigateur+rust"
         );
-        assert_eq!(resolve("servo").as_str(), "https://www.qwant.com/?q=servo");
+        assert_eq!(
+            resolve("servo").as_str(),
+            "https://www.ecosia.org/search?q=servo"
+        );
         assert_eq!(
             resolve("c'est quoi 2.5").as_str(),
-            "https://www.qwant.com/?q=c%27est+quoi+2.5"
+            "https://www.ecosia.org/search?q=c%27est+quoi+2.5"
         );
     }
 
@@ -164,7 +167,7 @@ mod tests {
     fn schema_inconnu_devient_recherche() {
         assert_eq!(
             resolve("javascript:alert(1)").as_str(),
-            "https://www.qwant.com/?q=javascript%3Aalert%281%29"
+            "https://www.ecosia.org/search?q=javascript%3Aalert%281%29"
         );
     }
 }
