@@ -29,7 +29,7 @@ La plupart des navigateurs ne cessent de grossir : onglets, menus, synchronisati
 - **Aucune trace conservée après fermeture.** Historique, cookies et formulaires restent en RAM. Pour économiser la mémoire, le cache HTTP va sur disque pendant l'utilisation, puis il est effacé à la fermeture (et de nouveau au démarrage après un plantage). Seuls restent vos favoris, dans un petit fichier local, et vos téléchargements terminés.
 - **Blocage natif.** Pubs et pisteurs sont bloqués dans le circuit réseau avec EasyList et EasyPrivacy, grâce à la crate [`adblock`](https://github.com/brave/adblock-rust) de Brave. Aucune extension nécessaire.
 - **Une seule barre.** Une barre unique sert d'adresse, de recherche Qwant et d'accès aux favoris. Tapez une lettre et vos favoris apparaissent, d'autant plus lumineux qu'ils correspondent bien.
-- **Interface ultra sobre.** Une fenêtre arrondie avec le logo et son numéro de version, des boutons − et + pour la taille du texte, la barre avec une étoile pour enregistrer la page, puis les flèches Précédent et Recharger. Rien d'autre.
+- **Interface ultra sobre.** Une fenêtre arrondie avec le logo et son numéro de version, des boutons − et + pour la taille du texte, la barre centrée avec une étoile pour enregistrer la page, puis les flèches Précédent, Recharger et Suivant. Une fine ligne de petits carrés animés s'affiche pendant le chargement. Rien d'autre.
 - **Rapide et frugal.** Rendu à la demande, pas de travail GPU au repos, cible souple d'environ 80 Mo de RAM au repos.
 
 ## Fonctions (périmètre v1.0)
