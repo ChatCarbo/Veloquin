@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Veloquin, phase P2b : fenêtre arrondie sans barre de titre, rangée Slint
-//! (logo avec la version dessous, − et + pour le zoom, barre unique avec
-//! étoile, Précédent, Recharger, icône « moteur »), un onglet unique, les
+//! claire (logo avec la version en infobulle, Précédent, Suivant, Recharger,
+//! barre unique avec loupe et étoile, icône « moteur »), un onglet unique, les
 //! favoris, le blocage des pubs et des pisteurs (EasyList, EasyPrivacy,
 //! nettoyage des liens), et deux moteurs : Servo par défaut, la WebView du
 //! système (WebView2) en secours, au choix de l'utilisateur.
@@ -14,7 +14,7 @@
 //!
 //! Raccourcis : Ctrl+L, Alt+D ou F6 barre d'adresse ; Alt+← précédent ;
 //! Alt+→ suivant ; F5 ou Ctrl+R recharger ; Ctrl+D étoile ; Ctrl+= ou Ctrl++
-//! agrandir, Ctrl+− réduire, Ctrl+0 taille normale.
+//! (ou Ctrl+molette) agrandir, Ctrl+− réduire, Ctrl+0 taille normale.
 
 // Pas de console noire derrière la fenêtre en release sous Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -45,7 +45,9 @@ use veloquin_ui::{ModelRc, SuggestionRow, UiLayer, VecModel, VeloquinUi};
 use veloquin_webview::{Bounds, Shortcut, SystemWebView};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, KeyEvent, MouseButton, StartCause, WindowEvent};
+use winit::event::{
+    ElementState, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
@@ -182,7 +184,7 @@ impl AppState {
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_min_inner_size(LogicalSize::new(480.0, 240.0))
             .with_decorations(false)
-            .with_theme(Some(winit::window::Theme::Dark));
+            .with_theme(Some(winit::window::Theme::Light));
         let attributes = window_style::with_app_icon(attributes);
         let window = event_loop.create_window(attributes)?;
         window_style::round_corners(&window);
@@ -246,7 +248,6 @@ impl AppState {
         let suggestions = Rc::new(VecModel::default());
         ui.ui.set_suggestions(ModelRc::from(suggestions.clone()));
         ui.ui.set_version(VERSION.into());
-        ui.ui.set_engine_name(EngineKind::Servo.name().into());
         // Le dossier de la WebView de secours est effacé au démarrage aussi
         // (plantage précédent). L'icône « moteur » n'apparaît que si la
         // WebView du système est là.
@@ -311,8 +312,6 @@ impl AppState {
                 page.go_forward();
             }
         }));
-        ui.on_zoom_out(with(|s| s.zoom(veloquin_core::zoom_out)));
-        ui.on_zoom_in(with(|s| s.zoom(veloquin_core::zoom_in)));
         ui.on_zoom_reset(with(|s| s.zoom(|_| 1.0)));
         ui.on_toggle_star(with(|s| s.toggle_star()));
         ui.on_escape(with(|s| s.leave_bar()));
@@ -576,6 +575,19 @@ impl AppState {
             WindowEvent::MouseWheel { delta, .. } => {
                 let position = self.cursor_position.get();
                 if self.pointer_on_ui.get() {
+                    return;
+                }
+                // Ctrl + molette : taille d'affichage (plus de boutons − et +).
+                if self.modifiers.get().control_key() {
+                    let up = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y > 0.0,
+                        MouseScrollDelta::PixelDelta(p) => p.y > 0.0,
+                    };
+                    self.zoom(if up {
+                        veloquin_core::zoom_in
+                    } else {
+                        veloquin_core::zoom_out
+                    });
                     return;
                 }
                 self.send(input::wheel(delta, self.page_point(position)));
@@ -948,7 +960,6 @@ impl AppState {
     fn reset_page_state(&self) {
         let kind = self.engine_kind();
         let ui = self.ui();
-        ui.set_engine_name(kind.name().into());
         ui.set_fallback_engine(kind == EngineKind::System);
         ui.set_loading(false);
         ui.set_can_go_back(false);
@@ -1016,6 +1027,10 @@ impl AppState {
                     Shortcut::ZoomOut => self.zoom(veloquin_core::zoom_out),
                     Shortcut::ZoomReset => self.zoom(|_| 1.0),
                 },
+                Event::ZoomChanged(zoom) => {
+                    self.ui()
+                        .set_zoom_percent(veloquin_core::zoom_percent(zoom));
+                }
                 // Clic dans la page : la barre rend la main.
                 Event::Focused => {
                     if self.ui().get_bar_focused() {

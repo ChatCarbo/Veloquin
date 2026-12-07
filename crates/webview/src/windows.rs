@@ -5,7 +5,7 @@
 //! WebView2 (Windows), par wry, plus quelques appels directs à l'API COM
 //! de WebView2 pour ce que wry n'expose pas.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use url::Url;
@@ -15,7 +15,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler,
     FocusChangedEventHandler, HistoryChangedEventHandler, NewWindowRequestedEventHandler,
-    SourceChangedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
+    SourceChangedEventHandler, WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
+    take_pwstr,
 };
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -57,7 +58,6 @@ pub struct Inner {
     webview: WebView,
     /// Gardé pour la durée de vie de la WebView.
     _context: WebContext,
-    zoom: Cell<f32>,
 }
 
 /// État partagé avec les gestionnaires d'événements de WebView2.
@@ -100,9 +100,10 @@ impl Inner {
             .with_bounds(rect(bounds))
             // InPrivate : cookies, cache et stockage restent en mémoire.
             .with_incognito(true)
-            // Ctrl+molette et Ctrl+± passent par Veloquin (pourcentage de la
-            // rangée), pas par la WebView.
-            .with_hotkeys_zoom(false)
+            // Ctrl + molette zoome dans la WebView (le pourcentage de la
+            // barre suit par ZoomFactorChanged) ; Ctrl+± et Ctrl+0 sont
+            // attrapés par Veloquin avant elle (AcceleratorKeyPressed).
+            .with_hotkeys_zoom(true)
             .with_devtools(false)
             .with_general_autofill_enabled(false)
             .with_background_color((0x2a, 0x2c, 0x30, 0xff))
@@ -133,7 +134,6 @@ impl Inner {
         Ok(Self {
             webview,
             _context: context,
-            zoom: Cell::new(1.0),
         })
     }
 
@@ -335,6 +335,20 @@ unsafe fn attach(webview: &WebView, shared: &Rc<Shared>) -> windows_core::Result
             &mut token,
         )?;
 
+        let zoom = shared.clone();
+        controller.add_ZoomFactorChanged(
+            &ZoomFactorChangedEventHandler::create(Box::new(move |controller, _| {
+                let Some(controller) = controller else {
+                    return Ok(());
+                };
+                let mut factor = 1.0;
+                controller.ZoomFactor(&mut factor)?;
+                zoom.send(Event::ZoomChanged(factor as f32));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
         let keys = shared.clone();
         controller.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
@@ -430,13 +444,16 @@ impl Engine for Inner {
     }
 
     fn zoom(&self) -> f32 {
-        self.zoom.get()
+        let mut factor = 1.0;
+        // SAFETY : lecture COM sur le thread de la WebView.
+        match unsafe { self.webview.controller().ZoomFactor(&mut factor) } {
+            Ok(()) => factor as f32,
+            Err(_) => 1.0,
+        }
     }
 
     fn set_zoom(&self, zoom: f32) {
-        if self.webview.zoom(f64::from(zoom)).is_ok() {
-            self.zoom.set(zoom);
-        }
+        let _ = self.webview.zoom(f64::from(zoom));
     }
 
     fn set_focused(&self, focused: bool) {

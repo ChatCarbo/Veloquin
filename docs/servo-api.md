@@ -65,12 +65,14 @@ cache effacé à chaque fermeture.
   à la prochaine montée de Servo.
 - **Rendu logiciel seulement** (`renderer-software`), sans backend winit de
   Slint : Veloquin garde sa fenêtre winit, Slint dessine la rangée dans un
-  tampon RGBA de la largeur de la fenêtre et de 46 px de haut (plus les
+  tampon RGBA de la largeur de la fenêtre et de 48 px de haut (plus les
   suggestions quand elles sont ouvertes), copié par-dessus la page. Pas de
   second contexte GPU, donc pas de repli egui nécessaire.
-- Police Inter (licence OFL, `crates/ui/fonts/OFL.txt`), réduite au latin,
-  intégrée au binaire. Les caractères absents (titres en d'autres
-  écritures) passent par les polices du système.
+- Police du système, aucune police embarquée (charte graphique du
+  6 décembre 2026) : `default-font-family` vaut « Segoe UI » sous Windows
+  (`veloquin_ui::system_font_family`). Segoe UI Variable n'est pas demandée :
+  police variable, pas sûr que le rendu logiciel de Slint la charge.
+  Icônes Lucide (licence ISC, `crates/ui/icons/LICENSE-lucide.txt`).
 - Traductions : `@tr()` en anglais dans `crates/ui/ui/veloquin.slint`,
   français dans `crates/ui/lang/fr/LC_MESSAGES/veloquin-ui.po`, intégrées
   au binaire (`with_bundled_translations`). Piège : la langue ne peut être

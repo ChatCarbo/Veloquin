@@ -60,6 +60,8 @@ pub enum Event {
     Shortcut(Shortcut),
     /// La page a pris le clavier (clic dans la page).
     Focused,
+    /// Taille d'affichage changée par la WebView (Ctrl + molette).
+    ZoomChanged(f32),
 }
 
 /// Raccourcis de Veloquin que la WebView laisse passer à l'application.
@@ -71,7 +73,8 @@ pub enum Shortcut {
     FocusBar,
     /// Ctrl+D.
     ToggleStar,
-    /// Ctrl+= ou Ctrl++.
+    /// Ctrl+= ou Ctrl++ (Ctrl + molette reste à la WebView, voir
+    /// [`Event::ZoomChanged`]).
     ZoomIn,
     /// Ctrl+−.
     ZoomOut,

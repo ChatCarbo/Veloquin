@@ -29,7 +29,7 @@ La plupart des navigateurs ne cessent de grossir : onglets, menus, synchronisati
 - **Aucune trace conservée après fermeture.** Historique, cookies et formulaires restent en RAM. Pour économiser la mémoire, le cache HTTP va sur disque pendant l'utilisation, puis il est effacé à la fermeture (et de nouveau au démarrage après un plantage). Seuls restent vos favoris, dans un petit fichier local, et vos téléchargements terminés.
 - **Blocage natif.** Pubs et pisteurs sont bloqués dans le circuit réseau avec EasyList et EasyPrivacy, grâce à la crate [`adblock`](https://github.com/brave/adblock-rust) de Brave. Aucune extension nécessaire.
 - **Une seule barre.** Une barre unique sert d'adresse, de recherche DuckDuckGo et d'accès aux favoris. Tapez une lettre et vos favoris apparaissent, d'autant plus lumineux qu'ils correspondent bien.
-- **Interface ultra sobre.** Une fenêtre arrondie avec le logo et son numéro de version, des boutons − et + pour la taille du texte, la barre centrée avec une étoile pour enregistrer la page, puis les flèches Précédent, Recharger et Suivant, et une petite icône « moteur ». Une fine ligne de petits carrés animés s'affiche pendant le chargement. Rien d'autre.
+- **Interface ultra sobre.** Une fenêtre arrondie et claire, avec une seule rangée : le logo (son numéro de version en infobulle), les flèches Précédent, Suivant et Recharger, une barre large avec une loupe et une étoile pour enregistrer la page, une petite icône « moteur », puis réduire, agrandir et fermer. Pas de boutons de zoom : Ctrl + molette, Ctrl+= et Ctrl+−, le pourcentage n'apparaissant dans la barre que s'il diffère de 100 %. Une ligne de petits carrés turquoise défile en bas de la rangée pendant le chargement. Rien d'autre.
 - **Rapide et frugal.** Rendu à la demande, pas de travail GPU au repos, cible souple d'environ 80 Mo de RAM au repos.
 
 ## Fonctions (périmètre v1.0)
@@ -44,9 +44,9 @@ La plupart des navigateurs ne cessent de grossir : onglets, menus, synchronisati
 | Favoris | Étoile pour enregistrer, suggestions approximatives dès la première lettre, fichier binaire compact et versionné (postcard) |
 | Téléchargements | Reprise automatique après une coupure réseau, petite fenêtre à la fin, fichiers inachevés supprimés à la fermeture |
 | Langues | Français et anglais, selon la langue du système |
-| Apparence | Interface gris anthracite, les pages gardent leurs propres couleurs |
+| Apparence | Thème clair, police du système (Segoe UI sous Windows), icônes [Lucide](https://lucide.dev) ; les pages gardent leurs propres couleurs |
 
-Hors périmètre v1.0 : extensions, onglets multiples, historique de navigation, synchronisation, écran de réglages, thème clair. Le brouillage d'empreinte (canvas, WebGL, polices, audio) est prévu après la v1.0.
+Hors périmètre v1.0 : extensions, onglets multiples, historique de navigation, synchronisation, écran de réglages, thème sombre. Le brouillage d'empreinte (canvas, WebGL, polices, audio) est prévu après la v1.0.
 
 ## Captures d'écran
 

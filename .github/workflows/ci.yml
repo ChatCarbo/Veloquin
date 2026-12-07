@@ -78,7 +78,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force C:\t\dist | Out-Null
-          Copy-Item C:\t\release\veloquin.exe, LICENSE, LICENSE-GPLv3.txt C:\t\dist
+          Copy-Item C:\t\release\veloquin.exe, LICENSE, LICENSE-GPLv3.txt, crates\ui\icons\LICENSE-lucide.txt C:\t\dist
       - name: Binaire
         uses: actions/upload-artifact@v4
         with:

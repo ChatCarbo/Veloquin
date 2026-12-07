@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 fn main() {
-    // Polices et traductions intégrées au binaire : aucun fichier à lire
+    // Traductions intégrées au binaire : aucun fichier à lire
     // sur disque au démarrage.
     let config = slint_build::CompilerConfiguration::new()
         .embed_resources(slint_build::EmbedResourcesKind::EmbedFiles)
