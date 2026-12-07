@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>Status: in development. Not usable yet.</strong>
+  <strong>Status: in development (version 0.3.0). Windows test builds are available, not ready for daily use yet.</strong>
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 | Anti-tracking | EasyPrivacy, tracking parameters stripped from URLs (`utm_*`, `fbclid`, `gclid`...), third-party cookies blocked |
 | Search | DuckDuckGo |
 | Bookmarks | Star to save, fuzzy suggestions from the first letter, stored in a compact versioned binary file (postcard) |
-| Downloads | Automatic resume after a network drop, small popup when done, unfinished files deleted on close |
+| Downloads | Fetched again in Rust with [reqwest](https://github.com/seanmonstar/reqwest) using the page's cookies, automatic resume after a network drop, a small 4×4 cube of turquoise squares next to the engine icon that fills up with progress, a popup when done whose OK button opens the folder, unfinished files deleted on close |
 | Languages | French and English, following the OS language |
 | Look | Light theme, the system font (Segoe UI on Windows), [Lucide](https://lucide.dev) icons; pages keep their own colors |
 
@@ -50,7 +50,25 @@ Out of scope for v1.0: extensions, multiple tabs, browsing history, sync, settin
 
 ## Screenshots
 
-Screenshots and UI sketches will be added as the interface takes shape.
+<p align="center">
+  <img src="assets/screenshots/veloquin-bar.png" alt="Veloquin's single row: logo, arrows, the wide bar suggesting a bookmark, window buttons">
+</p>
+
+The single row, here with the page zoomed to 175 % and a bookmark suggested from the first letters typed.
+
+## Progress
+
+Veloquin is built phase by phase, one pull request per phase, each tested on Windows before the next one starts.
+
+| Phase | Content | Status |
+| :--- | :--- | :--- |
+| P0 | Foundations: Servo embedded in a Windows window | Done (0.0.1) |
+| P1 | Single tab, Slint interface, the single bar, bookmarks | Done (0.1.0) |
+| P2 | Ad and tracker blocking (EasyList, EasyPrivacy, link cleaning, third-party cookies) | Done (0.2.0) |
+| P2b | Fallback engine (WebView2 through wry), engine icon, new light style guide | Done (0.3.0) |
+| P3 | Downloads with automatic resume, cube indicator, end popup | In progress (0.4.0) |
+
+Then come the remaining v1.0 work on Windows, the Linux port, and Android.
 
 ## Platforms
 
@@ -73,7 +91,7 @@ cargo build --release
 
 The first build compiles Servo and takes a long time. Each pull request also builds a Windows binary on GitHub Actions, available in the run's artifacts.
 
-The Servo version and the Servo APIs Veloquin relies on are tracked in [docs/servo-api.md](docs/servo-api.md).
+The Servo version and the Servo APIs Veloquin relies on are tracked in [docs/servo-api.md](docs/servo-api.md), and the fallback engine is described (in French) in [docs/webview.md](docs/webview.md).
 
 ## Project layout
 
@@ -88,7 +106,7 @@ veloquin/
 │   ├── webview/    # fallback engine: system WebView (wry)
 │   └── app/        # main binary
 ├── filters/        # notes only: lists are downloaded at first launch
-├── docs/           # build guide, Servo API notes
+├── docs/           # build guide, Servo API and fallback engine notes
 └── Cargo.toml
 ```
 

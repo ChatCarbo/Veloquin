@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>État : en développement. Pas encore utilisable.</strong>
+  <strong>État : en développement (version 0.3.0). Des builds de test Windows existent, pas encore prêt pour un usage quotidien.</strong>
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ La plupart des navigateurs ne cessent de grossir : onglets, menus, synchronisati
 | Anti-pistage | EasyPrivacy, paramètres de pistage retirés des URL (`utm_*`, `fbclid`, `gclid`...), cookies tiers bloqués |
 | Recherche | DuckDuckGo |
 | Favoris | Étoile pour enregistrer, suggestions approximatives dès la première lettre, fichier binaire compact et versionné (postcard) |
-| Téléchargements | Reprise automatique après une coupure réseau, petite fenêtre à la fin, fichiers inachevés supprimés à la fermeture |
+| Téléchargements | Retéléchargés en Rust avec [reqwest](https://github.com/seanmonstar/reqwest) et les cookies de la page, reprise automatique après une coupure réseau, petit cube de 4×4 carrés turquoise après l'icône « moteur » qui se remplit selon la progression, pop-up de fin dont le bouton OK ouvre le dossier, fichiers inachevés supprimés à la fermeture |
 | Langues | Français et anglais, selon la langue du système |
 | Apparence | Thème clair, police du système (Segoe UI sous Windows), icônes [Lucide](https://lucide.dev) ; les pages gardent leurs propres couleurs |
 
@@ -50,7 +50,25 @@ Hors périmètre v1.0 : extensions, onglets multiples, historique de navigation,
 
 ## Captures d'écran
 
-Les captures et maquettes seront ajoutées au fil de l'interface.
+<p align="center">
+  <img src="assets/screenshots/veloquin-bar.png" alt="La rangée unique de Veloquin : logo, flèches, barre large qui suggère un favori, boutons de fenêtre">
+</p>
+
+La rangée unique, ici avec la page zoomée à 175 % et un favori suggéré dès les premières lettres tapées.
+
+## Avancement
+
+Veloquin avance phase par phase, une pull request par phase, chacune testée sous Windows avant de passer à la suivante.
+
+| Phase | Contenu | État |
+| :--- | :--- | :--- |
+| P0 | Fondations : Servo intégré dans une fenêtre Windows | Terminée (0.0.1) |
+| P1 | Onglet unique, interface Slint, barre unique, favoris | Terminée (0.1.0) |
+| P2 | Blocage des pubs et des pisteurs (EasyList, EasyPrivacy, nettoyage des liens, cookies tiers) | Terminée (0.2.0) |
+| P2b | Moteur de secours (WebView2 via wry), icône « moteur », nouvelle charte claire | Terminée (0.3.0) |
+| P3 | Téléchargements avec reprise automatique, indicateur en cube, pop-up de fin | En cours (0.4.0) |
+
+Viendront ensuite le reste de la v1.0 sous Windows, le portage Linux, puis Android.
 
 ## Plateformes
 
@@ -73,7 +91,7 @@ cargo build --release
 
 La première compilation construit Servo et prend du temps. Chaque pull request compile aussi un binaire Windows sur GitHub Actions, disponible dans les artefacts du run.
 
-La version de Servo et les API de Servo utilisées par Veloquin sont suivies dans [docs/servo-api.md](docs/servo-api.md).
+La version de Servo et les API de Servo utilisées par Veloquin sont suivies dans [docs/servo-api.md](docs/servo-api.md), et le moteur de secours est décrit dans [docs/webview.md](docs/webview.md).
 
 ## Organisation du dépôt
 
@@ -88,7 +106,7 @@ veloquin/
 │   ├── webview/    # moteur de secours : WebView du système (wry)
 │   └── app/        # binaire principal
 ├── filters/        # notes seulement : listes téléchargées au 1er lancement
-├── docs/           # guide de compilation, notes sur l'API Servo
+├── docs/           # guide de compilation, notes sur l'API Servo et le moteur de secours
 └── Cargo.toml
 ```
 
