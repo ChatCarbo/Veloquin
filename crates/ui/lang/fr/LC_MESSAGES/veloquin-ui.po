@@ -61,3 +61,47 @@ msgstr "WebView du système"
 msgctxt "VeloquinUi"
 msgid "Maximize"
 msgstr "Agrandir"
+
+msgctxt "VeloquinUi"
+msgid "Downloading {}…"
+msgstr "Téléchargement de {}…"
+
+msgctxt "VeloquinUi"
+msgid "Download complete: {}"
+msgstr "Téléchargement terminé : {}"
+
+msgctxt "VeloquinUi"
+msgid "{}: the site no longer provides this file (single-use or expired link)."
+msgstr "{} : le site ne redonne plus ce fichier (lien à usage unique ou expiré)."
+
+msgctxt "VeloquinUi"
+msgid "{}: download failed, the network is unreachable."
+msgstr "{} : échec du téléchargement, le réseau est injoignable."
+
+msgctxt "VeloquinUi"
+msgid "{}: could not be saved (disk full or access denied)."
+msgstr "{} : enregistrement impossible (disque plein ou accès refusé)."
+
+msgctxt "VeloquinUi"
+msgid "{}: this file comes from a form and cannot be downloaded again."
+msgstr "{} : ce fichier vient d'un formulaire et ne peut pas être retéléchargé."
+
+msgctxt "VeloquinUi"
+msgid "{}: no Downloads folder found."
+msgstr "{} : dossier Téléchargements introuvable."
+
+msgctxt "VeloquinUi"
+msgid "{}: the server returned an error."
+msgstr "{} : le serveur a renvoyé une erreur."
+
+msgctxt "VeloquinUi"
+msgid "{} downloads: {}%"
+msgstr "{} téléchargements : {} %"
+
+msgctxt "VeloquinUi"
+msgid "{} downloads in progress"
+msgstr "{} téléchargements en cours"
+
+msgctxt "VeloquinUi"
+msgid "{}: {}%"
+msgstr "{} : {} %"

@@ -7,3 +7,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+url.workspace = true
+log.workspace = true
+dirs = "6"
+percent-encoding = "2.3"
+# Même client que pour les listes de filtres (crates/adblock). Sans
+# décompression automatique : un fichier .gz servi avec
+# « Content-Encoding: gzip » doit arriver tel quel, et la reprise par
+# « Range » compte des octets bruts.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
+
+[dev-dependencies]
+rustls = { workspace = true }

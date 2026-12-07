@@ -84,7 +84,7 @@ cache effacé à chaque fermeture.
 
 | Besoin (spec) | Phase | API trouvée | État |
 | :--- | :--- | :--- | :--- |
-| Téléchargements | P3 | Aucune API de téléchargement. `load_web_resource` voit la requête, pas la réponse. | **À contourner** comme prévu : retéléchargement `reqwest`. Détection des `Content-Disposition` à étudier. |
+| Téléchargements | P3 | Aucune API de téléchargement. `load_web_resource` voit la requête, pas la réponse. Une réponse interceptée en « 204 No Content » annule la navigation (la page reste). Un type que Servo ne sait pas afficher donne une page interne « Unknown content type (…) » ; `Content-Disposition` est ignoré. | **Fait en P3** : extension connue → 204 + retéléchargement `reqwest` ; sinon page interne repérée à la fin du chargement → retour arrière + retéléchargement. Cookies : `SiteDataManager::cookies_for_url`. Voir docs/downloads.md. |
 | `WebViewBuilder::cookies_session_only()` (spec 4) | P3/P5 | N'existe pas | **Inutile** : sans `config_dir`, tous les cookies restent en RAM. |
 | `shutdown()` du `WebView` fantôme | P3 | Pas de méthode. Un `WebView` est détruit quand sa dernière poignée est lâchée (`notify_closed`). | **À contourner** : lâcher la poignée + timeout + rechargement si blocage. |
 | Cache HTTP en RAM, taille bornée | P5 | Préférences `network_http_cache_size`, `network_http_cache_disabled` ; `NetworkManager::clear_cache()` | Existe (cache en mémoire). |

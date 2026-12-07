@@ -95,6 +95,8 @@ impl Inner {
         let on_navigation = shared.clone();
         let on_load = shared.clone();
         let on_title = shared.clone();
+        let on_download = shared.clone();
+        let on_download_end = shared.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_url(url.as_str())
             .with_bounds(rect(bounds))
@@ -106,7 +108,7 @@ impl Inner {
             .with_hotkeys_zoom(true)
             .with_devtools(false)
             .with_general_autofill_enabled(false)
-            .with_background_color((0x2a, 0x2c, 0x30, 0xff))
+            .with_background_color((0xff, 0xff, 0xff, 0xff))
             .with_focused(true)
             .with_navigation_handler(move |uri| on_navigation.navigation_starting(&uri))
             .with_on_page_load_handler(move |event, uri| {
@@ -120,6 +122,32 @@ impl Inner {
             })
             .with_document_title_changed_handler(move |title| {
                 on_title.send(Event::TitleChanged(title));
+            })
+            // Téléchargements : WebView2 les fait lui-même (cookies de la
+            // session, formulaires, blob:), sans son panneau. Le fichier va
+            // dans Téléchargements sous un nom libre ; Veloquin affiche sa
+            // fenêtre de fin. Un téléchargement en cours est annulé quand la
+            // WebView se ferme (bascule ou fermeture), et Chromium efface
+            // alors le fichier inachevé.
+            .with_download_started_handler(move |_uri, path| {
+                if path.as_os_str().is_empty() {
+                    return false;
+                }
+                *path = crate::unique_path(path);
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                on_download.send(Event::DownloadStarted(name));
+                true
+            })
+            .with_download_completed_handler(move |uri, path, ok| {
+                let name = path
+                    .as_deref()
+                    .and_then(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| uri.rsplit('/').next().unwrap_or_default().to_owned());
+                on_download_end.send(Event::DownloadEnded { name, path, ok });
             })
             .with_browser_accelerator_keys(true)
             .with_default_context_menus(true);

@@ -106,8 +106,10 @@ softbuffer, et renvoie souris et clavier à l'interface.
 
 ## Limites connues (P2b)
 
-- Téléchargements : ceux de WebView2 (dans le dossier Téléchargements), en
-  attendant P3.
+- Téléchargements (P3) : WebView2 télécharge lui-même, sans son panneau,
+  dans le dossier Téléchargements sous un nom libre ; Veloquin affiche sa
+  fenêtre de fin (voir docs/downloads.md). Pas de reprise maison ici : un
+  téléchargement en cours est annulé à la bascule et à la fermeture.
 - La protection contre le pistage et le blocage par requêtes ne sont pas
   exactement ceux de Servo : le blocage est un peu moins uniforme (prévu par
   la spec).
