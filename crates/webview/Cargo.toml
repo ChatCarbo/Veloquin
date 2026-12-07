@@ -1,0 +1,32 @@
+[package]
+name = "veloquin-webview"
+description = "Moteur de secours : la WebView du système (WebView2 sous Windows) via wry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+veloquin-core.workspace = true
+url.workspace = true
+log.workspace = true
+winit.workspace = true
+dirs = "6"
+
+# Sous Windows seulement pour l'instant (phase P2b) : WebKitGTK sous Linux
+# viendra avec le portage Linux, la WebView Android avec P6.
+[target.'cfg(windows)'.dependencies]
+# Sans fonction par défaut : elles ne concernent que Linux (WebKitGTK, X11).
+wry = { version = "0.58.2", default-features = false }
+# Mêmes versions que wry : on touche directement à l'API COM de WebView2
+# pour le blocage des requêtes, les raccourcis et les nouvelles fenêtres.
+webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+serde_json = "1"

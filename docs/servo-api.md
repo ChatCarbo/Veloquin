@@ -65,12 +65,14 @@ cache effacé à chaque fermeture.
   à la prochaine montée de Servo.
 - **Rendu logiciel seulement** (`renderer-software`), sans backend winit de
   Slint : Veloquin garde sa fenêtre winit, Slint dessine la rangée dans un
-  tampon RGBA de la largeur de la fenêtre et de 46 px de haut (plus les
+  tampon RGBA de la largeur de la fenêtre et de 48 px de haut (plus les
   suggestions quand elles sont ouvertes), copié par-dessus la page. Pas de
   second contexte GPU, donc pas de repli egui nécessaire.
-- Police Inter (licence OFL, `crates/ui/fonts/OFL.txt`), réduite au latin,
-  intégrée au binaire. Les caractères absents (titres en d'autres
-  écritures) passent par les polices du système.
+- Police du système, aucune police embarquée (charte graphique du
+  6 décembre 2026) : `default-font-family` vaut « Segoe UI » sous Windows
+  (`veloquin_ui::system_font_family`). Segoe UI Variable n'est pas demandée :
+  police variable, pas sûr que le rendu logiciel de Slint la charge.
+  Icônes Lucide (licence ISC, `crates/ui/icons/LICENSE-lucide.txt`).
 - Traductions : `@tr()` en anglais dans `crates/ui/ui/veloquin.slint`,
   français dans `crates/ui/lang/fr/LC_MESSAGES/veloquin-ui.po`, intégrées
   au binaire (`with_bundled_translations`). Piège : la langue ne peut être
@@ -91,6 +93,7 @@ cache effacé à chaque fermeture.
 | Avertissement http | Rien côté Servo : `url.scheme() == "http"` | « Non sécurisé » en orange au début de la barre pour toute page en http, en particulier après le repli automatique d'un https deviné qui a échoué (décision de ChatCarbo). |
 | Zoom de la page (− et +, Ctrl+=/−/0) | `WebView::set_page_zoom(f32)`, `WebView::page_zoom()` | Existe. Paliers de 50 % à 300 % (`veloquin_core::zoom`). Le zoom reste le même d'une page à l'autre pendant la session et n'est pas enregistré. |
 | Anti-fingerprinting | après v1 | Rien dans l'API d'embedding | Fork nécessaire (décision fin P2) |
+| Tout oublier à la bascule vers la WebView de secours | P2b | `servo.site_data_manager()` : `site_data(StorageType::all())`, `clear_site_data(..)`, `clear_cookies(None)` ; `servo.network_manager().clear_cache()` | **Fait en P2b** (`AppState::forget_servo_data`). Voir docs/webview.md. |
 
 ## Écritures disque repérées dans Servo 0.8.0 (pour P5)
 

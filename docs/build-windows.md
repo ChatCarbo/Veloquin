@@ -5,6 +5,11 @@ Veloquin embarque Servo, qui demande une chaîne d'outils C++ en plus de Rust.
 Le premier build est long (de 30 minutes à plus d'une heure selon le PC) ;
 les suivants ne recompilent que le code de Veloquin.
 
+Le moteur de secours (WebView2, voir [webview.md](webview.md)) ne demande
+rien de plus pour compiler. Pour s'en servir, il faut le runtime WebView2,
+déjà présent dans Windows 11 et les Windows 10 à jour ; sans lui, l'icône
+« moteur » n'apparaît pas.
+
 Inutile d'installer MozillaBuild ou GStreamer : le moteur JavaScript
 (SpiderMonkey) est téléchargé précompilé pendant le build, et Veloquin
 n'active pas la lecture audio/vidéo GStreamer.

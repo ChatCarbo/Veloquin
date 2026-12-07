@@ -163,8 +163,8 @@ impl Compositor {
                 ),
             ),
             None => unsafe {
-                // Pas encore de première image : fond sombre.
-                gl.clear_color(0.165, 0.173, 0.188, 1.0);
+                // Pas encore de première image : fond blanc.
+                gl.clear_color(1.0, 1.0, 1.0, 1.0);
                 gl.clear(glow::COLOR_BUFFER_BIT);
             },
         }

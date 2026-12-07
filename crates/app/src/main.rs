@@ -2,18 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Veloquin, phase P2 : fenêtre arrondie sans barre de titre, rangée Slint
-//! (logo avec la version dessous, − et + pour le zoom, barre unique avec
-//! étoile, Précédent, Recharger), un onglet unique Servo, les favoris, et le
-//! blocage des pubs et des pisteurs (EasyList, EasyPrivacy, nettoyage des
-//! liens).
+//! Veloquin, phase P2b : fenêtre arrondie sans barre de titre, rangée Slint
+//! claire (logo avec la version en infobulle, Précédent, Suivant, Recharger,
+//! barre unique avec loupe et étoile, icône « moteur »), un onglet unique, les
+//! favoris, le blocage des pubs et des pisteurs (EasyList, EasyPrivacy,
+//! nettoyage des liens), et deux moteurs : Servo par défaut, la WebView du
+//! système (WebView2) en secours, au choix de l'utilisateur.
 //!
 //! Usage : `veloquin [adresse ou recherche]`. Sans argument, ouvre
 //! DuckDuckGo.
 //!
 //! Raccourcis : Ctrl+L, Alt+D ou F6 barre d'adresse ; Alt+← précédent ;
 //! Alt+→ suivant ; F5 ou Ctrl+R recharger ; Ctrl+D étoile ; Ctrl+= ou Ctrl++
-//! agrandir, Ctrl+− réduire, Ctrl+0 taille normale.
+//! (ou Ctrl+molette) agrandir, Ctrl+− réduire, Ctrl+0 taille normale.
 
 // Pas de console noire derrière la fenêtre en release sous Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -21,27 +22,32 @@
 mod blocking;
 mod cache;
 mod compose;
+mod engine;
 mod keys;
+mod popup;
 mod tabs;
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::{Rc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use euclid::Scale;
 use servo::{
     CreateNewWebViewRequest, Cursor, EventLoopWaker, LoadStatus, OffscreenRenderingContext, Opts,
-    Preferences, RenderingContext, Servo, ServoBuilder, WebResourceLoad, WebResourceResponse,
-    WebView, WebViewBuilder, WebViewDelegate, WindowRenderingContext,
+    Preferences, RenderingContext, Servo, ServoBuilder, StorageType, WebResourceLoad,
+    WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WindowRenderingContext,
 };
 use url::Url;
-use veloquin_core::Bookmarks;
+use veloquin_core::{Bookmarks, Engine, EngineKind};
 use veloquin_platform::{Waker, WakerEvent, cursor, input, window_style};
 use veloquin_ui::{ModelRc, SuggestionRow, UiLayer, VecModel, VeloquinUi};
+use veloquin_webview::{Bounds, Shortcut, SystemWebView};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, KeyEvent, MouseButton, StartCause, WindowEvent};
+use winit::event::{
+    ElementState, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
@@ -49,6 +55,8 @@ use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::blocking::Blocking;
 use crate::compose::Compositor;
+use crate::engine::ServoPage;
+use crate::popup::SuggestionPopup;
 use crate::tabs::{OpenInPage, TabManager};
 
 const APP_NAME: &str = "Veloquin";
@@ -156,6 +164,16 @@ struct AppState {
     /// Dernier clic ou touche envoyé à la page : seules les nouvelles fenêtres
     /// qui suivent un geste de l'utilisateur sont ouvertes.
     last_page_gesture: Cell<Option<Instant>>,
+    /// Moteur de secours, quand l'utilisateur l'a choisi. `None` = Servo.
+    fallback: RefCell<Option<Rc<SystemWebView>>>,
+    /// Événements de la WebView de secours, traités au tour suivant.
+    fallback_events: Rc<RefCell<Vec<veloquin_webview::Event>>>,
+    /// Réveille la boucle quand la WebView de secours a un événement.
+    fallback_waker: Box<dyn EventLoopWaker>,
+    /// Suggestions de la barre en mode secours (fenêtre à part).
+    popup: RefCell<Option<SuggestionPopup>>,
+    /// Clic sur l'icône « moteur » : bascule à la fin du tour.
+    switch_requested: Cell<bool>,
     self_weak: RefCell<Weak<AppState>>,
 }
 
@@ -166,7 +184,7 @@ impl AppState {
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_min_inner_size(LogicalSize::new(480.0, 240.0))
             .with_decorations(false)
-            .with_theme(Some(winit::window::Theme::Dark));
+            .with_theme(Some(winit::window::Theme::Light));
         let attributes = window_style::with_app_icon(attributes);
         let window = event_loop.create_window(attributes)?;
         window_style::round_corners(&window);
@@ -212,6 +230,7 @@ impl AppState {
             ..Preferences::default()
         };
         let filters_waker = waker.clone_box();
+        let fallback_waker = waker.clone_box();
         let servo = ServoBuilder::default()
             .opts(opts)
             .preferences(preferences)
@@ -229,6 +248,12 @@ impl AppState {
         let suggestions = Rc::new(VecModel::default());
         ui.ui.set_suggestions(ModelRc::from(suggestions.clone()));
         ui.ui.set_version(VERSION.into());
+        // Le dossier de la WebView de secours est effacé au démarrage aussi
+        // (plantage précédent). L'icône « moteur » n'apparaît que si la
+        // WebView du système est là.
+        veloquin_webview::wipe_data(Duration::from_secs(1));
+        ui.ui
+            .set_engine_switch_available(SystemWebView::is_available());
 
         let state = Rc::new(Self {
             window,
@@ -252,6 +277,11 @@ impl AppState {
             last_drag_press: Cell::new(None),
             https_guess: RefCell::new(None),
             last_page_gesture: Cell::new(None),
+            fallback: RefCell::new(None),
+            fallback_events: Rc::new(RefCell::new(Vec::new())),
+            fallback_waker,
+            popup: RefCell::new(None),
+            switch_requested: Cell::new(false),
             self_weak: RefCell::new(Weak::new()),
         });
         *state.self_weak.borrow_mut() = Rc::downgrade(&state);
@@ -272,18 +302,16 @@ impl AppState {
             }
         };
         ui.on_back(with(|s| {
-            if let Some(page) = s.tabs.page().filter(WebView::can_go_back) {
-                page.go_back(1);
+            if let Some(page) = s.engine() {
+                page.go_back();
             }
         }));
         ui.on_reload(with(|s| s.reload()));
         ui.on_forward(with(|s| {
-            if let Some(page) = s.tabs.page().filter(WebView::can_go_forward) {
-                page.go_forward(1);
+            if let Some(page) = s.engine() {
+                page.go_forward();
             }
         }));
-        ui.on_zoom_out(with(|s| s.zoom(veloquin_core::zoom_out)));
-        ui.on_zoom_in(with(|s| s.zoom(veloquin_core::zoom_in)));
         ui.on_zoom_reset(with(|s| s.zoom(|_| 1.0)));
         ui.on_toggle_star(with(|s| s.toggle_star()));
         ui.on_escape(with(|s| s.leave_bar()));
@@ -291,6 +319,7 @@ impl AppState {
         ui.on_toggle_maximize(with(|s| s.toggle_maximize()));
         ui.on_close_window(with(|s| s.exit_requested.set(true)));
         ui.on_start_drag(with(|s| s.start_drag()));
+        ui.on_switch_engine(with(|s| s.switch_requested.set(true)));
 
         let weak = Rc::downgrade(self);
         ui.on_submit(move |text| {
@@ -319,6 +348,24 @@ impl AppState {
         &self.ui.ui
     }
 
+    /// La page affichée, derrière la couche « moteur » : Servo ou la WebView
+    /// de secours.
+    fn engine(&self) -> Option<Rc<dyn Engine>> {
+        if let Some(page) = self.tabs.page() {
+            return Some(Rc::new(ServoPage(page)));
+        }
+        let fallback = self.fallback.borrow().clone();
+        fallback.map(|view| view as Rc<dyn Engine>)
+    }
+
+    fn engine_kind(&self) -> EngineKind {
+        if self.fallback.borrow().is_some() {
+            EngineKind::System
+        } else {
+            EngineKind::Servo
+        }
+    }
+
     fn open(self: &Rc<Self>, url: Url, focus_bar: bool) {
         let url = blocking::clean(url);
         let webview = WebViewBuilder::new(&self.servo, self.page_context.clone())
@@ -338,24 +385,24 @@ impl AppState {
     /// Charge une URL dans l'onglet unique et rend la main à la page.
     fn load(&self, url: Url) {
         let url = blocking::clean(url);
-        if let Some(page) = self.tabs.page() {
-            page.load(url.clone());
+        if let Some(page) = self.engine() {
+            page.load(&url);
             self.show_url(&url);
         }
         self.leave_bar();
     }
 
     fn reload(&self) {
-        if let Some(page) = self.tabs.page() {
+        if let Some(page) = self.engine() {
             page.reload();
         }
     }
 
     /// Change la taille d'affichage de la page (boutons − et +, Ctrl+−/=/0).
     fn zoom(&self, next: fn(f32) -> f32) {
-        if let Some(page) = self.tabs.page() {
-            let zoom = next(page.page_zoom());
-            page.set_page_zoom(zoom);
+        if let Some(page) = self.engine() {
+            let zoom = next(page.zoom());
+            page.set_zoom(zoom);
             self.ui()
                 .set_zoom_percent(veloquin_core::zoom_percent(zoom));
             self.window.request_redraw();
@@ -363,7 +410,7 @@ impl AppState {
     }
 
     fn current_url(&self) -> Option<Url> {
-        self.tabs.page().and_then(|page| page.url())
+        self.engine().and_then(|page| page.url())
     }
 
     /// Affiche l'adresse dans la barre (sauf pendant la saisie) et allume
@@ -380,6 +427,12 @@ impl AppState {
 
     /// Quitte la barre : l'adresse de la page revient, le clavier va à la page.
     fn leave_bar(&self) {
+        self.leave_bar_and_focus(true);
+    }
+
+    /// Quitte la barre ; `focus_page` : rendre aussi le clavier à la page
+    /// (inutile quand elle vient de le prendre d'elle-même).
+    fn leave_bar_and_focus(&self, focus_page: bool) {
         let ui = self.ui();
         ui.invoke_leave_bar();
         self.suggestions.clear();
@@ -387,17 +440,18 @@ impl AppState {
         if let Some(url) = self.current_url() {
             ui.set_address(display_url(&url).into());
         }
-        if let Some(page) = self.tabs.page() {
+        if focus_page && let Some(page) = self.engine() {
             page.set_focused(true);
         }
         self.window.request_redraw();
     }
 
     fn focus_bar(&self) {
-        if let Some(page) = self.tabs.page() {
+        self.ui().invoke_focus_bar();
+        // En mode secours, le clavier revient de la WebView à la fenêtre.
+        if let Some(page) = self.engine() {
             page.set_focused(false);
         }
-        self.ui().invoke_focus_bar();
         self.window.request_redraw();
     }
 
@@ -477,7 +531,7 @@ impl AppState {
         );
     }
 
-    fn handle_window_event(&self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+    fn handle_window_event(self: &Rc<Self>, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.redraw(),
@@ -489,9 +543,24 @@ impl AppState {
                 }
                 self.resized(self.window.inner_size());
             }
+            WindowEvent::Moved(_) => {
+                if let Some(popup) = self.popup.borrow().as_ref()
+                    && popup.is_visible()
+                {
+                    popup.place(&self.window);
+                }
+            }
             WindowEvent::Focused(focused) => {
+                let bar_focused = self.ui().get_bar_focused();
                 if let Some(page) = self.tabs.page() {
-                    page.set_focused(focused && !self.ui().get_bar_focused());
+                    page.set_focused(focused && !bar_focused);
+                } else if focused
+                    && !bar_focused
+                    && let Some(fallback) = self.fallback.borrow().as_ref()
+                {
+                    // Retour dans Veloquin (Alt+Tab) : le clavier va à la
+                    // WebView, pas à la fenêtre qui la porte.
+                    fallback.set_focused(true);
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers.set(modifiers.state()),
@@ -508,10 +577,26 @@ impl AppState {
                 if self.pointer_on_ui.get() {
                     return;
                 }
+                // Ctrl + molette : taille d'affichage (plus de boutons − et +).
+                if self.modifiers.get().control_key() {
+                    let up = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y > 0.0,
+                        MouseScrollDelta::PixelDelta(p) => p.y > 0.0,
+                    };
+                    self.zoom(if up {
+                        veloquin_core::zoom_in
+                    } else {
+                        veloquin_core::zoom_out
+                    });
+                    return;
+                }
                 self.send(input::wheel(delta, self.page_point(position)));
             }
             WindowEvent::KeyboardInput { event, .. } => self.keyboard(event),
             _ => {}
+        }
+        if self.switch_requested.take() {
+            self.switch_engine(event_loop);
         }
         if self.exit_requested.get() {
             event_loop.exit();
@@ -525,6 +610,9 @@ impl AppState {
         self.window_context.resize(size);
         if let Some(page) = self.tabs.page() {
             page.resize(page_size(size, &self.ui));
+        }
+        if let Some(fallback) = self.fallback.borrow().as_ref() {
+            fallback.set_bounds(self.page_bounds());
         }
         self.window.request_redraw();
     }
@@ -547,6 +635,17 @@ impl AppState {
             self.compositor
                 .borrow_mut()
                 .update_ui(&gl, ui_size.width, ui_size.height, &pixels);
+            // Mode secours : les suggestions (sous la rangée) passent dans
+            // leur propre fenêtre, au-dessus de la WebView.
+            if let Some(popup) = self.popup.borrow_mut().as_mut() {
+                popup.show(
+                    &self.window,
+                    &pixels,
+                    ui_size.width,
+                    ui_size.height,
+                    self.ui.toolbar_height(),
+                );
+            }
         }
         self.compositor.borrow().compose(
             &self.window_context,
@@ -607,6 +706,14 @@ impl AppState {
                 );
                 self.window.request_redraw();
             }
+            // Mode secours : un clic dans la barre lui donne le clavier, que
+            // la WebView garde sinon.
+            if state == ElementState::Pressed
+                && self.ui().get_bar_focused()
+                && let Some(fallback) = self.fallback.borrow().as_ref()
+            {
+                fallback.focus_parent();
+            }
             return;
         }
         // Clic dans la page : la barre rend la main.
@@ -657,7 +764,7 @@ impl AppState {
         };
         let ctrl = modifiers.control_key() && !modifiers.alt_key();
         let alt = modifiers.alt_key() && !modifiers.control_key();
-        let page = self.tabs.page();
+        let page = self.engine();
 
         if (ctrl && letter("l"))
             || (alt && letter("d"))
@@ -702,15 +809,11 @@ impl AppState {
         };
         match &event.logical_key {
             Key::Named(NamedKey::ArrowLeft) if alt => {
-                if page.can_go_back() {
-                    page.go_back(1);
-                }
+                page.go_back();
                 true
             }
             Key::Named(NamedKey::ArrowRight) if alt => {
-                if page.can_go_forward() {
-                    page.go_forward(1);
-                }
+                page.go_forward();
                 true
             }
             _ => false,
@@ -740,6 +843,16 @@ impl AppState {
         })
     }
 
+    /// Un tour de boucle : Servo, l'auxiliaire des nouvelles fenêtres, le
+    /// blocage pub, les événements de la WebView de secours.
+    fn turn(&self) {
+        self.servo.spin_event_loop();
+        self.tabs.collect_popup();
+        let page = self.engine();
+        self.blocking.poll(page.as_deref());
+        self.handle_fallback_events();
+    }
+
     fn send(&self, event: servo::InputEvent) {
         if matches!(
             event,
@@ -755,6 +868,235 @@ impl AppState {
     /// Prochain réveil pour l'interface (curseur qui clignote, animation).
     fn next_wakeup(&self) -> Option<Instant> {
         self.ui.next_wakeup().map(|delay| Instant::now() + delay)
+    }
+}
+
+impl AppState {
+    /// Emplacement de la page dans la fenêtre : tout sous la rangée.
+    fn page_bounds(&self) -> Bounds {
+        let size = page_size(self.window.inner_size(), &self.ui);
+        Bounds {
+            x: 0,
+            y: self.ui.toolbar_height() as i32,
+            width: size.width,
+            height: size.height,
+        }
+    }
+
+    /// Clic sur l'icône « moteur » : Servo ⇄ WebView du système.
+    ///
+    /// Décision de ChatCarbo : la bascule vient toujours de l'utilisateur ;
+    /// tout est effacé sauf l'adresse de la page (cookies, stockage, cache,
+    /// historique Précédent/Suivant) ; les favoris ne sont jamais touchés ;
+    /// chaque lancement repart sur Servo.
+    fn switch_engine(self: &Rc<Self>, event_loop: &ActiveEventLoop) {
+        let url = self
+            .current_url()
+            .unwrap_or_else(|| veloquin_core::resolve(""));
+        let target = self.engine_kind().other();
+        log::info!("bascule de moteur vers {} : {url}", target.name());
+        self.leave_bar_and_focus(false);
+        self.https_guess.borrow_mut().take();
+        self.fallback_events.borrow_mut().clear();
+        match target {
+            EngineKind::System => {
+                self.tabs.close_all();
+                self.forget_servo_data();
+                // Normalement déjà vide (effacé au démarrage et à la bascule
+                // précédente) : on s'en assure.
+                veloquin_webview::wipe_data(Duration::from_secs(2));
+                match SystemWebView::new(
+                    &self.window,
+                    self.page_bounds(),
+                    &url,
+                    self.fallback_hooks(),
+                ) {
+                    Ok(view) => {
+                        *self.fallback.borrow_mut() = Some(Rc::new(view));
+                        if self.popup.borrow().is_none() {
+                            match SuggestionPopup::new(event_loop, &self.window) {
+                                Ok(popup) => *self.popup.borrow_mut() = Some(popup),
+                                Err(error) => log::warn!("{error}"),
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        // Rien d'autre à faire que rester sur Servo.
+                        log::error!("WebView du système indisponible : {error}");
+                        self.open(url, false);
+                    }
+                }
+            }
+            EngineKind::Servo => {
+                if let Some(mut popup) = self.popup.borrow_mut().take() {
+                    popup.hide();
+                }
+                // Lâcher la WebView ferme ses processus ; ses fichiers sont
+                // effacés dès qu'ils sont libérés.
+                self.fallback.borrow_mut().take();
+                veloquin_webview::wipe_data_later();
+                self.open(url, false);
+            }
+        }
+        self.reset_page_state();
+    }
+
+    /// Oublie tout ce que Servo garde des sites visités : cookies, stockage
+    /// local et de session, cache HTTP.
+    fn forget_servo_data(&self) {
+        let sites = self.servo.site_data_manager();
+        let names: Vec<String> = sites
+            .site_data(StorageType::all())
+            .iter()
+            .map(|site| site.name())
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        sites.clear_site_data(&names, StorageType::all());
+        sites.clear_cookies(None);
+        self.servo.network_manager().clear_cache();
+    }
+
+    /// Nouvelle page, nouveau moteur : la rangée repart de zéro.
+    fn reset_page_state(&self) {
+        let kind = self.engine_kind();
+        let ui = self.ui();
+        ui.set_fallback_engine(kind == EngineKind::System);
+        ui.set_loading(false);
+        ui.set_can_go_back(false);
+        ui.set_can_go_forward(false);
+        ui.set_zoom_percent(100);
+        self.page_title.borrow_mut().clear();
+        self.blocking.page_started();
+        if let Some(url) = self.current_url() {
+            self.show_url(&url);
+        }
+        self.window.request_redraw();
+    }
+
+    /// Branchements de la WebView de secours : blocage pub, nettoyage des
+    /// liens, et événements mis en file pour le tour suivant.
+    fn fallback_hooks(&self) -> veloquin_webview::Hooks {
+        let blocking = self.blocking.clone();
+        let queue = self.fallback_events.clone();
+        let waker = self.fallback_waker.clone_box();
+        veloquin_webview::Hooks {
+            should_block: Rc::new(move |url, page, kind| {
+                blocking.should_block_url(url, page, kind)
+            }),
+            clean_url: veloquin_adblock::clean_url,
+            on_event: Rc::new(move |event| {
+                queue.borrow_mut().push(event);
+                waker.wake();
+            }),
+        }
+    }
+
+    /// Traite les événements de la WebView de secours.
+    fn handle_fallback_events(&self) {
+        let events = std::mem::take(&mut *self.fallback_events.borrow_mut());
+        if events.is_empty() {
+            return;
+        }
+        let Some(page) = self.engine().filter(|e| e.kind() == EngineKind::System) else {
+            return;
+        };
+        use veloquin_webview::Event;
+        for event in events {
+            match event {
+                Event::UrlChanged(url) => self.show_url(&url),
+                Event::TitleChanged(title) => self.set_page_title(title),
+                Event::LoadStarted => {
+                    self.blocking.page_started();
+                    self.ui().set_loading(true);
+                }
+                Event::HeadParsed => self.blocking.inject_cosmetics(page.as_ref()),
+                Event::LoadFinished => {
+                    self.blocking.inject_cosmetics(page.as_ref());
+                    self.ui().set_loading(false);
+                    self.update_history(page.as_ref());
+                }
+                Event::HistoryChanged => self.update_history(page.as_ref()),
+                Event::Open(url) => {
+                    self.https_guess.borrow_mut().take();
+                    self.load(url);
+                }
+                Event::Shortcut(shortcut) => match shortcut {
+                    Shortcut::FocusBar => self.focus_bar(),
+                    Shortcut::ToggleStar => self.toggle_star(),
+                    Shortcut::ZoomIn => self.zoom(veloquin_core::zoom_in),
+                    Shortcut::ZoomOut => self.zoom(veloquin_core::zoom_out),
+                    Shortcut::ZoomReset => self.zoom(|_| 1.0),
+                },
+                Event::ZoomChanged(zoom) => {
+                    self.ui()
+                        .set_zoom_percent(veloquin_core::zoom_percent(zoom));
+                }
+                // Clic dans la page : la barre rend la main.
+                Event::Focused => {
+                    if self.ui().get_bar_focused() {
+                        self.leave_bar_and_focus(false);
+                    }
+                }
+            }
+        }
+        self.window.request_redraw();
+    }
+
+    fn update_history(&self, page: &dyn Engine) {
+        self.ui().set_can_go_back(page.can_go_back());
+        self.ui().set_can_go_forward(page.can_go_forward());
+    }
+
+    fn set_page_title(&self, title: String) {
+        let title = title.trim().to_owned();
+        self.window.set_title(&if title.is_empty() {
+            APP_NAME.to_owned()
+        } else {
+            format!("{title} · {APP_NAME}")
+        });
+        *self.page_title.borrow_mut() = title;
+    }
+
+    /// Souris et clavier dans la fenêtre des suggestions (mode secours) :
+    /// renvoyés à l'interface, décalés de la hauteur de la rangée.
+    fn handle_popup_event(&self, event: WindowEvent) {
+        let top = match self.popup.borrow().as_ref() {
+            Some(popup) => f64::from(popup.top),
+            None => return,
+        };
+        match event {
+            WindowEvent::RedrawRequested => {
+                if let Some(popup) = self.popup.borrow_mut().as_mut() {
+                    popup.present();
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let position = PhysicalPosition::new(position.x, position.y + top);
+                self.cursor_position.set(position);
+                self.pointer_on_ui.set(true);
+                self.ui.pointer_moved(position.x, position.y);
+                self.window.request_redraw();
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.ui.pointer_exited();
+                self.window.request_redraw();
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let position = self.cursor_position.get();
+                if let Some(button) = slint_button(button) {
+                    self.ui.pointer_button(
+                        position.x,
+                        position.y,
+                        button,
+                        state == ElementState::Pressed,
+                    );
+                    self.window.request_redraw();
+                }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers.set(modifiers.state()),
+            WindowEvent::KeyboardInput { event, .. } => self.keyboard(event),
+            _ => {}
+        }
     }
 }
 
@@ -800,7 +1142,7 @@ impl WebViewDelegate for AppState {
         match status {
             LoadStatus::Started => self.blocking.page_started(),
             LoadStatus::HeadParsed | LoadStatus::Complete => {
-                self.blocking.inject_cosmetics(&webview);
+                self.blocking.inject_cosmetics(&ServoPage(webview.clone()));
             }
             LoadStatus::Stopped => {}
         }
@@ -818,14 +1160,9 @@ impl WebViewDelegate for AppState {
     }
 
     fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
-        let title = title.unwrap_or_default().trim().to_owned();
-        self.window.set_title(&if title.is_empty() {
-            APP_NAME.to_owned()
-        } else {
-            format!("{title} · {APP_NAME}")
-        });
-        self.maybe_fall_back_to_http(&title);
-        *self.page_title.borrow_mut() = title;
+        let title = title.unwrap_or_default();
+        self.maybe_fall_back_to_http(title.trim());
+        self.set_page_title(title);
     }
 
     fn notify_cursor_changed(&self, _: WebView, cursor: Cursor) {
@@ -934,18 +1271,23 @@ impl ApplicationHandler<WakerEvent> for App {
 
     fn user_event(&mut self, _: &ActiveEventLoop, _: WakerEvent) {
         if let App::Running(state) = self {
-            state.servo.spin_event_loop();
-            state.tabs.collect_popup();
-            state.blocking.poll();
+            state.turn();
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if let App::Running(state) = self {
-            state.servo.spin_event_loop();
-            state.tabs.collect_popup();
-            state.blocking.poll();
-            state.handle_window_event(event_loop, event);
+            state.turn();
+            let is_popup = state
+                .popup
+                .borrow()
+                .as_ref()
+                .is_some_and(|popup| popup.id() == id);
+            if is_popup {
+                state.handle_popup_event(event);
+            } else {
+                state.handle_window_event(event_loop, event);
+            }
         }
     }
 
@@ -962,6 +1304,8 @@ impl ApplicationHandler<WakerEvent> for App {
         // On lâche les WebView avant Servo, puis Servo avant la fenêtre et le
         // contexte de rendu.
         if let App::Running(state) = std::mem::replace(self, App::Exiting) {
+            state.popup.borrow_mut().take();
+            state.fallback.borrow_mut().take();
             state.tabs.close_all();
             if state.window_context.make_current().is_ok() {
                 let gl = state.window_context.glow_gl_api();
@@ -974,6 +1318,8 @@ impl ApplicationHandler<WakerEvent> for App {
             drop(state);
         }
         cache::wipe();
+        // Les processus de WebView2 se ferment un peu après la WebView.
+        veloquin_webview::wipe_data(Duration::from_secs(3));
     }
 }
 

@@ -27,62 +27,22 @@ use adblock::request::Request;
 use url::Url;
 
 pub use tracking::clean_url;
+pub use veloquin_core::ResourceKind;
 
-/// Type de ressource demandée, dans le vocabulaire des listes EasyList
-/// (`$script`, `$image`, `$third-party`…).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResourceKind {
-    /// Page principale de l'onglet : jamais bloquée.
-    MainFrame,
-    SubFrame,
-    Script,
-    Stylesheet,
-    Image,
-    Font,
-    Media,
-    Object,
-    /// `fetch()`, `XMLHttpRequest`, `sendBeacon`.
-    XmlHttpRequest,
-    Ping,
-    Other,
-}
-
-impl ResourceKind {
-    /// Depuis la `Destination` Fetch d'une requête Servo, telle que l'affiche
-    /// son `Debug` (« Image », « Script »…). Servo 0.8 ne réexporte pas le type
-    /// lui-même.
-    pub fn from_destination(destination: &str, is_main_frame: bool) -> Self {
-        match destination {
-            "Document" if is_main_frame => Self::MainFrame,
-            "Document" | "Frame" | "IFrame" => Self::SubFrame,
-            "Script" | "Worker" | "SharedWorker" | "ServiceWorker" | "AudioWorklet"
-            | "PaintWorklet" | "Xslt" => Self::Script,
-            "Style" => Self::Stylesheet,
-            "Image" => Self::Image,
-            "Font" => Self::Font,
-            "Audio" | "Video" | "Track" => Self::Media,
-            "Object" | "Embed" => Self::Object,
-            // `fetch()` et XHR n'ont pas de destination (chaîne vide).
-            "None" | "Json" | "Text" => Self::XmlHttpRequest,
-            "Report" => Self::Ping,
-            _ => Self::Other,
-        }
-    }
-
-    fn as_adblock(self) -> &'static str {
-        match self {
-            Self::MainFrame => "document",
-            Self::SubFrame => "sub_frame",
-            Self::Script => "script",
-            Self::Stylesheet => "stylesheet",
-            Self::Image => "image",
-            Self::Font => "font",
-            Self::Media => "media",
-            Self::Object => "object",
-            Self::XmlHttpRequest => "xmlhttprequest",
-            Self::Ping => "ping",
-            Self::Other => "other",
-        }
+/// Type de requête dans le vocabulaire de la crate `adblock`.
+fn as_adblock(kind: ResourceKind) -> &'static str {
+    match kind {
+        ResourceKind::MainFrame => "document",
+        ResourceKind::SubFrame => "sub_frame",
+        ResourceKind::Script => "script",
+        ResourceKind::Stylesheet => "stylesheet",
+        ResourceKind::Image => "image",
+        ResourceKind::Font => "font",
+        ResourceKind::Media => "media",
+        ResourceKind::Object => "object",
+        ResourceKind::XmlHttpRequest => "xmlhttprequest",
+        ResourceKind::Ping => "ping",
+        ResourceKind::Other => "other",
     }
 }
 
@@ -133,7 +93,7 @@ impl AdBlocker {
             return false;
         }
         let source = page.map_or("", Url::as_str);
-        let Ok(request) = Request::new(url.as_str(), source, kind.as_adblock(), "get") else {
+        let Ok(request) = Request::new(url.as_str(), source, as_adblock(kind), "get") else {
             return false;
         };
         let result = self.engine.check_network_request(&request);

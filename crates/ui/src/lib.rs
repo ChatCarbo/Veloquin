@@ -34,6 +34,13 @@ pub fn language_for(os_locale: Option<&str>) -> &'static str {
     }
 }
 
+/// Police de l'interface : celle du système (charte graphique), aucune
+/// police embarquée. Segoe UI sous Windows ; ailleurs, la police par défaut
+/// de Slint (portages Linux et Android à venir).
+pub fn system_font_family() -> &'static str {
+    if cfg!(windows) { "Segoe UI" } else { "" }
+}
+
 /// La rangée du haut, dessinée par Slint dans un tampon RGB.
 pub struct UiLayer {
     window: Rc<MinimalSoftwareWindow>,
@@ -55,6 +62,7 @@ impl UiLayer {
         }))
         .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
         let ui = VeloquinUi::new()?;
+        ui.set_font_family(system_font_family().into());
         // Les traductions intégrées ne sont connues de Slint qu'une fois
         // l'interface créée. Les chaînes source sont en anglais.
         if let Err(error) = slint::select_bundled_translation(language) {
@@ -277,7 +285,7 @@ mod tests {
         let layer = super::UiLayer::new("fr").unwrap();
         assert!(slint::select_bundled_translation("fr").is_ok());
         layer.fit(800, 600);
-        assert_eq!(layer.size().height, 46);
+        assert_eq!(layer.size().height, 48);
         assert!(layer.render().is_some());
     }
 }

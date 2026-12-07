@@ -32,8 +32,8 @@ jobs:
         run: cargo fmt --all --check
       - name: fontconfig (polices système de l'interface Slint)
         run: sudo apt-get update -q && sudo apt-get install -y -q libfontconfig1-dev
-      - name: Tests de veloquin-core, veloquin-ui et veloquin-adblock (sans Servo)
-        run: cargo test -p veloquin-core -p veloquin-ui -p veloquin-adblock
+      - name: Tests de veloquin-core, veloquin-ui, veloquin-adblock et veloquin-webview (sans Servo)
+        run: cargo test -p veloquin-core -p veloquin-ui -p veloquin-adblock -p veloquin-webview
 
   # Lent (environ 1 h la première fois, moins avec le cache) : build complet
   # avec Servo, tests, et binaire veloquin.exe téléchargeable.
@@ -78,7 +78,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force C:\t\dist | Out-Null
-          Copy-Item C:\t\release\veloquin.exe, LICENSE, LICENSE-GPLv3.txt C:\t\dist
+          Copy-Item C:\t\release\veloquin.exe, LICENSE, LICENSE-GPLv3.txt, crates\ui\icons\LICENSE-lucide.txt C:\t\dist
       - name: Binaire
         uses: actions/upload-artifact@v4
         with:
