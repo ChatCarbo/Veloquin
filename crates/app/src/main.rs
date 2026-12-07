@@ -22,6 +22,7 @@
 mod blocking;
 mod cache;
 mod compose;
+mod downloads;
 mod engine;
 mod keys;
 mod popup;
@@ -55,6 +56,7 @@ use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::blocking::Blocking;
 use crate::compose::Compositor;
+use crate::downloads::Downloads;
 use crate::engine::ServoPage;
 use crate::popup::SuggestionPopup;
 use crate::tabs::{OpenInPage, TabManager};
@@ -174,6 +176,8 @@ struct AppState {
     popup: RefCell<Option<SuggestionPopup>>,
     /// Clic sur l'icône « moteur » : bascule à la fin du tour.
     switch_requested: Cell<bool>,
+    /// Téléchargements et fenêtre de fin.
+    downloads: Downloads,
     self_weak: RefCell<Weak<AppState>>,
 }
 
@@ -231,6 +235,7 @@ impl AppState {
         };
         let filters_waker = waker.clone_box();
         let fallback_waker = waker.clone_box();
+        let downloads_waker = waker.clone_box();
         let servo = ServoBuilder::default()
             .opts(opts)
             .preferences(preferences)
@@ -282,6 +287,7 @@ impl AppState {
             fallback_waker,
             popup: RefCell::new(None),
             switch_requested: Cell::new(false),
+            downloads: Downloads::new(&user_agent(), move || downloads_waker.wake()),
             self_weak: RefCell::new(Weak::new()),
         });
         *state.self_weak.borrow_mut() = Rc::downgrade(&state);
@@ -320,6 +326,8 @@ impl AppState {
         ui.on_close_window(with(|s| s.exit_requested.set(true)));
         ui.on_start_drag(with(|s| s.start_drag()));
         ui.on_switch_engine(with(|s| s.switch_requested.set(true)));
+        ui.on_notice_ok(with(|s| s.downloads.ok(s.ui())));
+        ui.on_notice_dismiss(with(|s| s.downloads.dismiss(s.ui())));
 
         let weak = Rc::downgrade(self);
         ui.on_submit(move |text| {
@@ -851,6 +859,9 @@ impl AppState {
         let page = self.engine();
         self.blocking.poll(page.as_deref());
         self.handle_fallback_events();
+        if self.downloads.poll(self.ui()) {
+            self.window.request_redraw();
+        }
     }
 
     fn send(&self, event: servo::InputEvent) {
@@ -1031,6 +1042,16 @@ impl AppState {
                     self.ui()
                         .set_zoom_percent(veloquin_core::zoom_percent(zoom));
                 }
+                Event::DownloadStarted(name) => self.downloads.report_started(self.ui(), name),
+                Event::DownloadEnded { name, path, ok } => {
+                    self.downloads.report(match (path, ok) {
+                        (Some(path), true) => veloquin_download::Outcome::Finished { name, path },
+                        _ => veloquin_download::Outcome::Failed {
+                            name,
+                            reason: veloquin_download::Failure::Network,
+                        },
+                    });
+                }
                 // Clic dans la page : la barre rend la main.
                 Event::Focused => {
                     if self.ui().get_bar_focused() {
@@ -1120,6 +1141,39 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// Fin de chargement : si Servo montre sa page « Unknown content type »,
+    /// c'est un fichier qu'il ne sait pas afficher. On revient à la page
+    /// d'avant et on le retélécharge.
+    fn detect_unknown_content(&self, webview: &WebView) {
+        if !self.page_title.borrow().trim().is_empty() {
+            return;
+        }
+        let weak = self.self_weak.borrow().clone();
+        let page = webview.clone();
+        ServoPage(webview.clone()).run_script(
+            downloads::UNKNOWN_CONTENT_PROBE.to_owned(),
+            Box::new(move |result| {
+                let Some(mime) = result.filter(|mime| !mime.is_empty()) else {
+                    return;
+                };
+                let (Some(state), Some(url)) = (weak.upgrade(), page.url()) else {
+                    return;
+                };
+                log::info!("Servo n'affiche pas {url} ({mime}) : téléchargement");
+                if page.can_go_back() {
+                    page.go_back(1);
+                } else {
+                    page.load(Url::parse("about:blank").expect("adresse fixe"));
+                }
+                state
+                    .downloads
+                    .start_after_servo_page(&state.servo, url, None);
+            }),
+        );
+    }
+}
+
 impl OpenInPage for AppState {
     fn open_in_page(&self, url: Url) {
         self.tabs.popup_redirected();
@@ -1141,8 +1195,12 @@ impl WebViewDelegate for AppState {
     fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
         match status {
             LoadStatus::Started => self.blocking.page_started(),
-            LoadStatus::HeadParsed | LoadStatus::Complete => {
+            LoadStatus::HeadParsed => {
                 self.blocking.inject_cosmetics(&ServoPage(webview.clone()));
+            }
+            LoadStatus::Complete => {
+                self.blocking.inject_cosmetics(&ServoPage(webview.clone()));
+                self.detect_unknown_content(&webview);
             }
             LoadStatus::Stopped => {}
         }
@@ -1209,6 +1267,10 @@ impl WebViewDelegate for AppState {
             request.is_redirect
         );
         if request.is_for_main_frame {
+            if !request.is_redirect {
+                self.downloads
+                    .navigation(request.url.as_url(), request.method.as_str());
+            }
             // La page elle-même n'est jamais bloquée, mais un lien porteur de
             // paramètres de pistage est nettoyé. Les redirections HTTP ne le
             // sont pas : Servo 0.8 donne alors l'adresse d'origine, pas celle
@@ -1221,6 +1283,28 @@ impl WebViewDelegate for AppState {
                 let mut intercepted = load.intercept(blocking::redirect_response(url));
                 intercepted.send_body_data(blocking::redirect_body(&cleaned));
                 intercepted.finish();
+                return;
+            }
+            // Lien vers un fichier (.zip, .exe, .pdf…) : « 204 No Content »
+            // annule la navigation, la page reste affichée, et le fichier
+            // est retéléchargé à part (voir downloads.rs).
+            if request.method.as_str() == "GET"
+                && !request.is_redirect
+                && veloquin_download::looks_like_download(request.url.as_url())
+            {
+                let url = request.url.as_url().clone();
+                log::info!("téléchargement repéré à l'extension : {url}");
+                load.intercept(
+                    WebResourceResponse::new(url.clone()).status_code(http::StatusCode::NO_CONTENT),
+                )
+                .finish();
+                let page = webview.url();
+                self.downloads
+                    .start_from_servo(&self.servo, url, page.clone());
+                if let Some(page) = page {
+                    self.show_url(&page);
+                }
+                self.ui().set_loading(false);
             }
             return;
         }
@@ -1306,6 +1390,7 @@ impl ApplicationHandler<WakerEvent> for App {
         if let App::Running(state) = std::mem::replace(self, App::Exiting) {
             state.popup.borrow_mut().take();
             state.fallback.borrow_mut().take();
+            state.downloads.shutdown();
             state.tabs.close_all();
             if state.window_context.make_current().is_ok() {
                 let gl = state.window_context.glow_gl_api();

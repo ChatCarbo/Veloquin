@@ -62,6 +62,39 @@ pub enum Event {
     Focused,
     /// Taille d'affichage changée par la WebView (Ctrl + molette).
     ZoomChanged(f32),
+    /// Un téléchargement commence : nom du fichier. WebView2 télécharge
+    /// lui-même, sans son panneau, dans le dossier Téléchargements.
+    DownloadStarted(String),
+    /// Fin d'un téléchargement : fichier enregistré (`ok`), ou échec.
+    DownloadEnded {
+        name: String,
+        path: Option<std::path::PathBuf>,
+        ok: bool,
+    },
+}
+
+/// Premier nom libre : « a.zip », « a (1).zip »…
+pub fn unique_path(path: &std::path::Path) -> std::path::PathBuf {
+    if !path.exists() {
+        return path.to_owned();
+    }
+    let dir = path.parent().unwrap_or(std::path::Path::new(""));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let lower = name.to_ascii_lowercase();
+    let cut = [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"]
+        .iter()
+        .find(|compound| lower.ends_with(*compound) && name.len() > compound.len())
+        .map(|compound| name.len() - compound.len())
+        .or_else(|| name.rfind('.').filter(|&cut| cut > 0))
+        .unwrap_or(name.len());
+    let (stem, extension) = name.split_at(cut);
+    (1..1000)
+        .map(|index| dir.join(format!("{stem} ({index}){extension}")))
+        .find(|candidate| !candidate.exists())
+        .unwrap_or_else(|| path.to_owned())
 }
 
 /// Raccourcis de Veloquin que la WebView laisse passer à l'application.
