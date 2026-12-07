@@ -328,6 +328,7 @@ impl AppState {
         ui.on_switch_engine(with(|s| s.switch_requested.set(true)));
         ui.on_notice_ok(with(|s| s.downloads.ok(s.ui())));
         ui.on_notice_dismiss(with(|s| s.downloads.dismiss(s.ui())));
+        ui.on_open_downloads(with(|s| s.downloads.open_folder()));
 
         let weak = Rc::downgrade(self);
         ui.on_submit(move |text| {
@@ -945,6 +946,7 @@ impl AppState {
                 // Lâcher la WebView ferme ses processus ; ses fichiers sont
                 // effacés dès qu'ils sont libérés.
                 self.fallback.borrow_mut().take();
+                self.downloads.webview_closed(self.ui());
                 veloquin_webview::wipe_data_later();
                 self.open(url, false);
             }

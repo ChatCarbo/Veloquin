@@ -159,6 +159,7 @@ fn telechargement_simple_puis_nom_numerote() {
         panic!("échec");
     };
     assert_eq!(name, "archive (1).tar.gz");
+    assert_eq!(downloader.progress(), None);
     assert!(
         !dir.read_dir()
             .unwrap()

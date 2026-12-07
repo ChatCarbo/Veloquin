@@ -19,11 +19,11 @@
 
 mod name;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -40,6 +40,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
 /// Au-delà, une coupure qui dure est un échec.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// Intervalle minimal entre deux réveils pour la progression.
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 /// Taille des morceaux lus puis écrits.
 const CHUNK: usize = 64 * 1024;
@@ -91,6 +94,25 @@ pub struct Started {
     pub name: String,
 }
 
+/// Avancement de tous les téléchargements en cours, pour l'indicateur.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Progress {
+    /// Nombre de téléchargements en cours.
+    pub count: usize,
+    pub received: u64,
+    /// Taille totale, si elle est connue pour tous.
+    pub total: Option<u64>,
+    /// Nom du premier fichier en cours.
+    pub name: String,
+}
+
+#[derive(Clone, Debug)]
+struct Entry {
+    name: String,
+    received: u64,
+    total: Option<u64>,
+}
+
 #[derive(Debug)]
 pub enum Notice {
     Started(Started),
@@ -103,6 +125,9 @@ struct Shared {
     /// Fichiers en cours, à effacer si Veloquin se ferme avant la fin.
     parts: Mutex<HashSet<PathBuf>>,
     notices: Mutex<Vec<Notice>>,
+    /// Avancement par téléchargement (clé = numéro du fil).
+    progress: Mutex<HashMap<u64, Entry>>,
+    next_id: AtomicU64,
 }
 
 pub struct Downloader {
@@ -147,6 +172,8 @@ impl Downloader {
                 active: AtomicUsize::new(0),
                 parts: Mutex::new(HashSet::new()),
                 notices: Mutex::new(Vec::new()),
+                progress: Mutex::new(HashMap::new()),
+                next_id: AtomicU64::new(0),
             }),
             wake: Arc::new(wake),
         }
@@ -170,6 +197,16 @@ impl Downloader {
         let shared = self.shared.clone();
         let wake = self.wake.clone();
         shared.active.fetch_add(1, Ordering::SeqCst);
+        let id = shared.next_id.fetch_add(1, Ordering::SeqCst);
+        shared.progress.lock().unwrap().insert(
+            id,
+            Entry {
+                name: guess.clone(),
+                received: 0,
+                total: None,
+            },
+        );
+        (self.wake)();
         let spawned = thread::Builder::new()
             .name("téléchargement".into())
             .spawn(move || {
@@ -179,8 +216,11 @@ impl Downloader {
                     shared: shared.clone(),
                     wake: wake.clone(),
                     request,
+                    id,
+                    last_wake: std::cell::Cell::new(Instant::now()),
                 };
                 let outcome = job.run();
+                shared.progress.lock().unwrap().remove(&id);
                 shared.active.fetch_sub(1, Ordering::SeqCst);
                 if let Some(outcome) = outcome {
                     shared.notices.lock().unwrap().push(Notice::Ended(outcome));
@@ -188,6 +228,7 @@ impl Downloader {
                 }
             });
         if let Err(error) = spawned {
+            self.shared.progress.lock().unwrap().remove(&id);
             self.shared.active.fetch_sub(1, Ordering::SeqCst);
             log::error!("fil de téléchargement : {error}");
             self.push(Notice::Ended(Outcome::Failed {
@@ -211,6 +252,26 @@ impl Downloader {
     /// Notices arrivées depuis le dernier appel, dans l'ordre.
     pub fn take_notices(&self) -> Vec<Notice> {
         std::mem::take(&mut *self.shared.notices.lock().unwrap())
+    }
+
+    /// Avancement global, ou `None` si rien n'est en cours.
+    pub fn progress(&self) -> Option<Progress> {
+        let entries = self.shared.progress.lock().unwrap();
+        let first = entries.keys().min().and_then(|id| entries.get(id))?;
+        let mut progress = Progress {
+            count: entries.len(),
+            name: first.name.clone(),
+            total: Some(0),
+            ..Progress::default()
+        };
+        for entry in entries.values() {
+            progress.received += entry.received;
+            progress.total = match (progress.total, entry.total) {
+                (Some(sum), Some(total)) => Some(sum + total),
+                _ => None,
+            };
+        }
+        Some(progress)
     }
 
     /// Des téléchargements sont-ils en cours ?
@@ -271,6 +332,8 @@ struct Job {
     shared: Arc<Shared>,
     wake: Arc<dyn Fn() + Send + Sync>,
     request: Request,
+    id: u64,
+    last_wake: std::cell::Cell<Instant>,
 }
 
 /// Validateur pour reprendre le même fichier (`If-Range`).
@@ -304,6 +367,18 @@ enum Step {
 impl Job {
     fn cancelled(&self) -> bool {
         self.shared.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Met à jour l'avancement ; réveille l'application au plus toutes les
+    /// 250 ms (ou tout de suite si `now`).
+    fn report(&self, update: impl FnOnce(&mut Entry), now: bool) {
+        if let Some(entry) = self.shared.progress.lock().unwrap().get_mut(&self.id) {
+            update(entry);
+        }
+        if now || self.last_wake.get().elapsed() >= PROGRESS_EVERY {
+            self.last_wake.set(Instant::now());
+            (self.wake)();
+        }
     }
 
     fn headers(&self) -> HeaderMap {
@@ -375,7 +450,14 @@ impl Job {
             .lock()
             .unwrap()
             .push(Notice::Started(Started { name: name.clone() }));
-        (self.wake)();
+        let total = response.content_length();
+        self.report(
+            |entry| {
+                entry.name = name.clone();
+                entry.total = total;
+            },
+            true,
+        );
 
         let (path, mut file) = match self.reserve(&name) {
             Ok(reserved) => reserved,
@@ -495,6 +577,7 @@ impl Job {
                             return Err(Some(Failure::Disk(error.to_string())));
                         }
                         written = 0;
+                        self.report(|entry| entry.received = 0, true);
                         response = next;
                         break;
                     }
@@ -529,6 +612,8 @@ impl Job {
                         return Step::Disk(error.to_string());
                     }
                     *written += count as u64;
+                    let received = *written;
+                    self.report(|entry| entry.received = received, false);
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) => {

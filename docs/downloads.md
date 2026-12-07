@@ -49,7 +49,6 @@ issu d'un formulaire (`POST`) n'est jamais redemandé : message clair.
 
 Bandeau sous la rangée, aligné sur la barre :
 
-- départ : « Téléchargement de nom… », s'efface seul après 4 s ;
 - fin : « Téléchargement terminé : nom », **OK** ouvre le dossier avec le
   fichier sélectionné (`explorer /select,` sous Windows, `xdg-open` sous
   Linux) ;
@@ -59,6 +58,17 @@ Bandeau sous la rangée, aligné sur la barre :
 La croix ferme le bandeau. Plusieurs fins arrivent l'une après l'autre. En
 mode secours, le bandeau passe dans la fenêtre des suggestions, au-dessus
 de la WebView.
+
+## Cube de téléchargement
+
+Pendant un téléchargement, un cube de 4 × 4 petits carrés apparaît juste
+après l'icône « moteur » (choix de ChatCarbo, 7 décembre 2026). Les carrés se
+remplissent en turquoise (#00C9AE) avec l'avancement global de tous les
+téléchargements (1 carré ≈ 6 %). Si la taille est inconnue (pas de
+`Content-Length`, ou mode WebView2), une traînée de carrés tourne. Au
+survol : nom du fichier et pourcentage (« 3 téléchargements : 45 % » s'il y
+en a plusieurs). Un clic ouvre le dossier Téléchargements. Le cube disparaît
+à la fin, quand le bandeau de fin s'affiche.
 
 ## Mode secours (WebView2)
 

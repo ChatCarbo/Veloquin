@@ -93,3 +93,15 @@ msgstr "{} : dossier Téléchargements introuvable."
 msgctxt "VeloquinUi"
 msgid "{}: the server returned an error."
 msgstr "{} : le serveur a renvoyé une erreur."
+
+msgctxt "VeloquinUi"
+msgid "{} downloads: {}%"
+msgstr "{} téléchargements : {} %"
+
+msgctxt "VeloquinUi"
+msgid "{} downloads in progress"
+msgstr "{} téléchargements en cours"
+
+msgctxt "VeloquinUi"
+msgid "{}: {}%"
+msgstr "{} : {} %"

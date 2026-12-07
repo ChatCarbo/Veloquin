@@ -24,7 +24,7 @@
 //! En mode secours, WebView2 télécharge lui-même (voir crates/webview) ;
 //! seule la fenêtre de fin passe par ici.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::Path;
 
@@ -44,7 +44,6 @@ pub const UNKNOWN_CONTENT_PROBE: &str = r#"(() => {
 
 /// Ce qui est affiché sous la rangée.
 enum Shown {
-    Started,
     Ended(Outcome),
 }
 
@@ -55,6 +54,10 @@ pub struct Downloads {
     /// Dernière requête de la page (adresse, méthode), pour savoir si un
     /// fichier repéré après coup vient d'un formulaire.
     last_navigation: RefCell<Option<(Url, String)>>,
+    /// Téléchargements faits par la WebView du système (taille inconnue
+    /// ici : le cube tourne) et nom du dernier.
+    webview_active: Cell<usize>,
+    webview_name: RefCell<String>,
 }
 
 impl Downloads {
@@ -64,6 +67,8 @@ impl Downloads {
             shown: RefCell::new(None),
             waiting: RefCell::new(VecDeque::new()),
             last_navigation: RefCell::new(None),
+            webview_active: Cell::new(0),
+            webview_name: RefCell::new(String::new()),
         }
     }
 
@@ -108,19 +113,53 @@ impl Downloads {
 
     /// Fin d'un téléchargement fait par la WebView du système.
     pub fn report(&self, outcome: Outcome) {
+        self.webview_active
+            .set(self.webview_active.get().saturating_sub(1));
         self.downloader.report(outcome);
     }
 
     /// Un téléchargement commence (WebView du système).
     pub fn report_started(&self, ui: &VeloquinUi, name: String) {
-        self.handle(ui, Notice::Started(veloquin_download::Started { name }));
+        self.webview_active.set(self.webview_active.get() + 1);
+        *self.webview_name.borrow_mut() = name;
+        self.update_cube(ui);
+    }
+
+    /// La WebView du système est fermée : ses téléchargements sont annulés.
+    pub fn webview_closed(&self, ui: &VeloquinUi) {
+        self.webview_active.set(0);
+        self.update_cube(ui);
+    }
+
+    /// Met le cube de la rangée à jour.
+    fn update_cube(&self, ui: &VeloquinUi) {
+        let progress = self.downloader.progress().unwrap_or_default();
+        let webview = self.webview_active.get();
+        let count = progress.count + webview;
+        let name = if progress.count > 0 {
+            progress.name
+        } else {
+            self.webview_name.borrow().clone()
+        };
+        let percent = match progress.total {
+            Some(total) if total > 0 && webview == 0 => {
+                (progress.received.saturating_mul(100) / total).min(100) as i32
+            }
+            _ => -1,
+        };
+        ui.set_download_count(count as i32);
+        ui.set_download_name(name.into());
+        ui.set_download_percent(percent);
     }
 
     /// Relit les notices des fils de téléchargement. `true` si l'affichage
     /// a changé.
     pub fn poll(&self, ui: &VeloquinUi) -> bool {
+        let before = (ui.get_download_count(), ui.get_download_percent());
+        self.update_cube(ui);
         let notices = self.downloader.take_notices();
-        let changed = !notices.is_empty();
+        let changed =
+            !notices.is_empty() || before != (ui.get_download_count(), ui.get_download_percent());
         for notice in notices {
             self.handle(ui, notice);
         }
@@ -130,13 +169,8 @@ impl Downloads {
     fn handle(&self, ui: &VeloquinUi, notice: Notice) {
         let busy = matches!(*self.shown.borrow(), Some(Shown::Ended(_)));
         match notice {
-            Notice::Started(started) => {
-                if !busy {
-                    ui.set_notice_name(started.name.into());
-                    ui.set_notice_kind(1);
-                    *self.shown.borrow_mut() = Some(Shown::Started);
-                }
-            }
+            // Le départ se voit sur le cube de la rangée.
+            Notice::Started(_) => {}
             Notice::Ended(outcome) if busy => self.waiting.borrow_mut().push_back(outcome),
             Notice::Ended(outcome) => self.show(ui, outcome),
         }
@@ -165,6 +199,13 @@ impl Downloads {
         self.dismiss(ui);
     }
 
+    /// Clic sur le cube : ouvre le dossier Téléchargements.
+    pub fn open_folder(&self) {
+        if let Some(dir) = veloquin_download::download_dir() {
+            open_dir(&dir);
+        }
+    }
+
     pub fn dismiss(&self, ui: &VeloquinUi) {
         self.shown.borrow_mut().take();
         match self.waiting.borrow_mut().pop_front() {
@@ -188,6 +229,17 @@ fn reason_code(reason: &Failure) -> i32 {
         Failure::Form => 4,
         Failure::Http(_) => 5,
         Failure::NoFolder => 6,
+    }
+}
+
+fn open_dir(dir: &Path) {
+    let program = if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    };
+    if let Err(error) = std::process::Command::new(program).arg(dir).spawn() {
+        log::warn!("ouverture du dossier impossible : {error}");
     }
 }
 
