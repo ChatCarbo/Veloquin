@@ -25,8 +25,9 @@
 //! seule la fenêtre de fin passe par ici.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use servo::{CookieSource, Servo};
 use url::Url;
@@ -41,6 +42,12 @@ pub const UNKNOWN_CONTENT_PROBE: &str = r#"(() => {
   const match = /^Unknown content type \((.*)\)\.$/.exec(body.textContent.trim());
   return match ? match[1] : "";
 })()"#;
+
+/// Un même fichier n'est pas relancé pendant ce délai. Certaines pages
+/// lancent le téléchargement toutes seules à leur chargement (page « merci »
+/// de Firefox) : sans ce garde-fou, le retour arrière les rechargerait et
+/// relancerait le fichier sans fin.
+const SAME_FILE_DELAY: Duration = Duration::from_secs(60);
 
 /// Ce qui est affiché sous la rangée.
 enum Shown {
@@ -58,6 +65,11 @@ pub struct Downloads {
     /// ici : le cube tourne) et nom du dernier.
     webview_active: Cell<usize>,
     webview_name: RefCell<String>,
+    /// Adresses reconnues comme des fichiers pendant la session (adresse
+    /// demandée par la page et adresse finale), avec l'heure du dernier
+    /// départ. Une nouvelle navigation vers l'une d'elles est coupée tout de
+    /// suite (204), sans repasser par la page interne de Servo.
+    known: RefCell<HashMap<Url, Instant>>,
 }
 
 impl Downloads {
@@ -69,6 +81,7 @@ impl Downloads {
             last_navigation: RefCell::new(None),
             webview_active: Cell::new(0),
             webview_name: RefCell::new(String::new()),
+            known: RefCell::new(HashMap::new()),
         }
     }
 
@@ -77,8 +90,41 @@ impl Downloads {
         *self.last_navigation.borrow_mut() = Some((url.clone(), method.to_owned()));
     }
 
+    /// Cette adresse a-t-elle déjà donné un fichier pendant la session ?
+    pub fn is_known(&self, url: &Url) -> bool {
+        self.known.borrow().contains_key(url)
+    }
+
+    /// Note le départ de `urls` ; `false` si l'une d'elles est déjà partie
+    /// il y a moins d'une minute (rien à relancer).
+    fn mark_started(&self, urls: &[&Url]) -> bool {
+        let mut known = self.known.borrow_mut();
+        let recent = urls.iter().any(|url| {
+            known
+                .get(*url)
+                .is_some_and(|at| at.elapsed() < SAME_FILE_DELAY)
+        });
+        if !recent {
+            let now = Instant::now();
+            for url in urls {
+                known.insert((*url).clone(), now);
+            }
+        }
+        !recent
+    }
+
+    /// Lien vers un fichier coupé à la requête : téléchargement, sauf si le
+    /// même vient de partir.
+    pub fn start_link(&self, servo: &Servo, url: Url, referrer: Option<Url>) {
+        if self.mark_started(&[&url]) {
+            self.start_from_servo(servo, url, referrer);
+        } else {
+            log::info!("{url} vient déjà d'être téléchargé : pas de doublon");
+        }
+    }
+
     /// Retélécharge `url` avec les cookies que Servo enverrait.
-    pub fn start_from_servo(&self, servo: &Servo, url: Url, referrer: Option<Url>) {
+    fn start_from_servo(&self, servo: &Servo, url: Url, referrer: Option<Url>) {
         let cookies = servo
             .site_data_manager()
             .cookies_for_url(url.clone(), CookieSource::HTTP)
@@ -95,20 +141,30 @@ impl Downloads {
 
     /// Fichier repéré après coup sur la page interne de Servo : formulaire
     /// (rien à faire) ou retéléchargement.
-    pub fn start_after_servo_page(&self, servo: &Servo, url: Url, referrer: Option<Url>) {
-        let from_form = self
+    /// `url` est l'adresse finale (après redirections) ; la dernière
+    /// requête de la page donne l'adresse demandée et la méthode. Renvoie
+    /// `false` si ce fichier vient déjà de partir : la page qui l'a lancé
+    /// le relance en boucle, il ne faut pas y revenir.
+    pub fn start_after_servo_page(&self, servo: &Servo, url: Url, referrer: Option<Url>) -> bool {
+        let (requested, method) = self
             .last_navigation
             .borrow()
-            .as_ref()
-            .is_some_and(|(last, method)| *last == url && method != "GET");
-        if from_form {
+            .clone()
+            .unwrap_or_else(|| (url.clone(), "GET".to_owned()));
+        if method != "GET" {
             self.downloader.report(Outcome::Failed {
                 name: veloquin_download::file_name(None, &url, None),
                 reason: Failure::Form,
             });
-            return;
+            return true;
         }
-        self.start_from_servo(servo, url, referrer);
+        if self.mark_started(&[&requested, &url]) {
+            self.start_from_servo(servo, url, referrer);
+            true
+        } else {
+            log::info!("{url} vient déjà d'être téléchargé : pas de doublon");
+            false
+        }
     }
 
     /// Fin d'un téléchargement fait par la WebView du système.

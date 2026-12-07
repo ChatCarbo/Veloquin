@@ -948,6 +948,11 @@ impl AppState {
                 self.fallback.borrow_mut().take();
                 self.downloads.webview_closed(self.ui());
                 veloquin_webview::wipe_data_later();
+                // Le cache HTTP de Servo est vidé une seconde fois au retour :
+                // les chargements de l'ancienne page, coupés à la bascule, ont
+                // pu y laisser des réponses inachevées après le premier
+                // effacement (images cassées au retour, vu sous Windows).
+                self.servo.network_manager().clear_cache();
                 self.open(url, false);
             }
         }
@@ -1163,14 +1168,16 @@ impl AppState {
                     return;
                 };
                 log::info!("Servo n'affiche pas {url} ({mime}) : téléchargement");
-                if page.can_go_back() {
+                let started = state
+                    .downloads
+                    .start_after_servo_page(&state.servo, url, None);
+                // Retour à la page d'avant, sauf si ce fichier vient déjà de
+                // partir : cette page le relance toute seule (boucle).
+                if started && page.can_go_back() {
                     page.go_back(1);
                 } else {
                     page.load(Url::parse("about:blank").expect("adresse fixe"));
                 }
-                state
-                    .downloads
-                    .start_after_servo_page(&state.servo, url, None);
             }),
         );
     }
@@ -1292,17 +1299,17 @@ impl WebViewDelegate for AppState {
             // est retéléchargé à part (voir downloads.rs).
             if request.method.as_str() == "GET"
                 && !request.is_redirect
-                && veloquin_download::looks_like_download(request.url.as_url())
+                && (veloquin_download::looks_like_download(request.url.as_url())
+                    || self.downloads.is_known(request.url.as_url()))
             {
                 let url = request.url.as_url().clone();
-                log::info!("téléchargement repéré à l'extension : {url}");
+                log::info!("lien vers un fichier : {url}");
                 load.intercept(
                     WebResourceResponse::new(url.clone()).status_code(http::StatusCode::NO_CONTENT),
                 )
                 .finish();
                 let page = webview.url();
-                self.downloads
-                    .start_from_servo(&self.servo, url, page.clone());
+                self.downloads.start_link(&self.servo, url, page.clone());
                 if let Some(page) = page {
                     self.show_url(&page);
                 }

@@ -21,6 +21,14 @@ retélécharge avec `reqwest` (crate `veloquin-download`).
 
 Les images, sons, vidéos, textes et JSON restent affichés par Servo.
 
+Une adresse qui a donné un fichier est retenue pendant la session : une
+nouvelle navigation vers elle est coupée tout de suite (204). Le même
+fichier n'est pas relancé avant une minute. Sans cela, une page qui lance
+le téléchargement toute seule à son chargement (page « merci » de Firefox)
+était rechargée par le retour arrière et relançait le fichier sans fin.
+Si cela arrive quand même, Veloquin affiche une page vide au lieu de
+revenir en arrière.
+
 La requête est refaite avec les cookies du site
 (`SiteDataManager::cookies_for_url`) et le même User-Agent. Un fichier
 issu d'un formulaire (`POST`) n'est jamais redemandé : message clair.
