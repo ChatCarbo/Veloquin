@@ -45,18 +45,29 @@ Décisions de ChatCarbo (décembre 2026) :
 ## Aucune trace
 
 - WebView2 tourne en mode **InPrivate** (`with_incognito`) : cookies, cache,
-  stockage restent en mémoire.
+  stockage restent en mémoire. C'est une protection **obligatoire** : elle
+  est relue après création (`ICoreWebView2Profile::IsInPrivateModeEnabled`)
+  et, si elle n'est pas confirmée, la WebView est refusée et Veloquin reste
+  sur Servo.
 - Son dossier de données (le navigateur WebView2 en a toujours un) est à
-  nous : `%LOCALAPPDATA%\Veloquin\webview`, jamais le dossier par défaut de
-  WebView2 (à côté de l'exécutable). Il est effacé au démarrage, à chaque
-  bascule et à la fermeture. Les processus de WebView2 se ferment un peu
-  après la WebView et gardent leurs fichiers ouverts : on réessaie quelques
-  secondes, et le prochain démarrage finit le ménage au besoin.
+  nous, sous `%LOCALAPPDATA%\Veloquin\webview`, jamais le dossier par défaut
+  de WebView2 (à côté de l'exécutable). **Chaque bascule vers la WebView a
+  son propre sous-dossier neuf** (`session-…`) : quand la WebView est lâchée,
+  ce sous-dossier seul est effacé dans un thread à part (les processus de
+  WebView2 se ferment un peu après et gardent leurs fichiers ouverts : on
+  réessaie 15 s). Le ménage d'une ancienne session ne peut donc jamais
+  toucher la session suivante, même après des bascules rapides. Tout le
+  dossier `webview` est effacé au démarrage et à la fermeture ; le prochain
+  démarrage finit le ménage au besoin.
 - Pas d'enregistrement des mots de passe ni du remplissage automatique, pas
   d'outils de développement.
 - Protection contre le pistage de WebView2 au niveau **strict**
   (`ICoreWebView2Profile3::SetPreferredTrackingPreventionLevel`), qui bloque
   aussi une bonne part des cookies tiers.
+- Ces deux derniers réglages sont relus après coup ; un échec est écrit dans
+  le journal (avertissement), sans refuser la WebView : InPrivate ne garde
+  de toute façon aucun mot de passe, et les filtres de Veloquin restent
+  actifs.
 
 ## Blocage pub et pisteurs
 
@@ -64,13 +75,23 @@ Décisions de ChatCarbo (décembre 2026) :
   sources, iframes et workers compris quand le runtime a
   `ICoreWebView2_22`), avec **le même moteur de filtres** que Servo
   (`Blocking::should_block_url`). Une requête bloquée reçoit une réponse 403
-  vide. La page elle-même n'est jamais bloquée.
+  vide. La page elle-même n'est jamais bloquée. WebView2 ne dit pas quel
+  cadre fait une requête : la page principale est la **première** requête
+  `DOCUMENT` vers l'adresse annoncée par `NavigationStarting` (fragment
+  ignoré) ; toute autre requête `DOCUMENT`, même vers la même adresse, est
+  filtrée comme une iframe.
 - Filtres cosmétiques : le même script que pour Servo, exécuté à
   `DOMContentLoaded` puis à la fin du chargement (`ExecuteScript`, résultat
   en JSON).
-- Liens de pistage : chaque navigation de la page (redirections comprises)
-  passe par `NavigationStarting` ; une adresse porteuse de paramètres de
-  pistage est annulée et rechargée nettoyée.
+- Liens de pistage : la requête de la page principale est remplacée, dans
+  `WebResourceRequested`, par une petite page qui repart vers l'adresse
+  nettoyée (`location.replace`, comme pour Servo), **seulement en GET** : un
+  formulaire envoyé en POST n'est jamais transformé en GET ni privé de son
+  contenu. Les redirections HTTP sont nettoyées dans `NavigationStarting`
+  (`IsRedirected`), en annulant puis rouvrant l'adresse propre : WebView2 n'y
+  donne pas la méthode, mais 301, 302 et 303 repartent en GET ; seules les
+  rares redirections 307/308 d'un POST porteur de paramètres de pistage
+  perdraient leur contenu.
 - User-Agent : celui de WebView2, sans imitation (règle de la spec).
 
 ## Onglet unique et nouvelles fenêtres

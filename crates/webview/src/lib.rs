@@ -12,9 +12,9 @@
 //! Ce que Veloquin garde en mode secours :
 //!
 //! - aucune trace : la WebView tourne en mode InPrivate (cookies, cache et
-//!   stockage en mémoire), dans un dossier de données à nous
-//!   ([`data_dir`]), effacé au démarrage, à chaque bascule et à la
-//!   fermeture ;
+//!   stockage en mémoire), dans un dossier de données à nous, propre à
+//!   chaque bascule ([`data_root`]) : effacé quand la WebView se ferme, au
+//!   démarrage et à la fermeture de Veloquin ;
 //! - le blocage pub : chaque requête passe par `WebResourceRequested` et le
 //!   même moteur de filtres que pour Servo ; les filtres cosmétiques sont
 //!   injectés par script ;
@@ -144,6 +144,9 @@ pub struct SystemWebView {
     inner: windows::Inner,
     #[cfg(not(windows))]
     inner: std::convert::Infallible,
+    /// Déclaré après `inner` : la WebView est lâchée d'abord, puis son
+    /// dossier est effacé (voir [`SessionDir`]). Gardé pour son `Drop`.
+    _data: SessionDir,
 }
 
 impl SystemWebView {
@@ -157,11 +160,15 @@ impl SystemWebView {
     }
 
     /// Crée la WebView comme fenêtre enfant de `parent`, à l'emplacement de
-    /// la page, et charge `url`. Le dossier de données doit avoir été vidé
-    /// avant ([`wipe_data`]).
+    /// la page, et charge `url`. Chaque WebView a son propre dossier de
+    /// données, tout neuf, effacé quand elle est lâchée.
     pub fn new(parent: &Window, bounds: Bounds, url: &Url, hooks: Hooks) -> Result<Self, String> {
         #[cfg(windows)]
-        return windows::Inner::new(parent, bounds, url, hooks).map(|inner| Self { inner });
+        {
+            let data = SessionDir::create()?;
+            let inner = windows::Inner::new(parent, bounds, url, hooks, data.path())?;
+            Ok(Self { inner, _data: data })
+        }
         #[cfg(not(windows))]
         {
             let _ = (parent, bounds, url, hooks);
@@ -238,10 +245,14 @@ impl veloquin_core::Engine for SystemWebView {
     }
 }
 
-/// Dossier de données de la WebView : `%LOCALAPPDATA%\Veloquin\webview`
-/// sous Windows. Jamais le dossier par défaut de WebView2 (à côté de
-/// l'exécutable), jamais celui des favoris.
-pub fn data_dir() -> Option<PathBuf> {
+/// Dossier racine des données de la WebView :
+/// `%LOCALAPPDATA%\Veloquin\webview` sous Windows. Jamais le dossier par
+/// défaut de WebView2 (à côté de l'exécutable), jamais celui des favoris.
+///
+/// Chaque WebView travaille dans un sous-dossier à elle ([`SessionDir`]) :
+/// le ménage d'une ancienne WebView, qui peut durer quelques secondes, ne
+/// touche jamais les fichiers de la suivante.
+pub fn data_root() -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "Veloquin"
     } else {
@@ -250,18 +261,80 @@ pub fn data_dir() -> Option<PathBuf> {
     Some(dirs::data_local_dir()?.join(name).join("webview"))
 }
 
-/// Efface le dossier de données de la WebView. Les processus de WebView2
-/// mettent un moment à se fermer après la WebView et gardent leurs fichiers
-/// ouverts jusque-là : on réessaie pendant `patience`, puis on laisse le
-/// prochain démarrage finir le ménage. Retourne `true` si tout est effacé.
+/// Dossier de données d'une seule WebView, sous [`data_root`], au nom
+/// unique. Quand il est lâché (après la WebView), il est effacé dans un
+/// thread à part, sans bloquer l'interface.
+struct SessionDir {
+    path: PathBuf,
+}
+
+impl SessionDir {
+    /// Crée un dossier neuf. Échoue (et la WebView n'est pas créée) si le
+    /// dossier racine est introuvable ou si le nom est déjà pris.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn create() -> Result<Self, String> {
+        let root = data_root().ok_or("pas de dossier de données pour la WebView")?;
+        Self::create_in(&root)
+    }
+
+    fn create_in(root: &std::path::Path) -> Result<Self, String> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        std::fs::create_dir_all(root).map_err(|error| format!("{}: {error}", root.display()))?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|time| time.as_nanos())
+            .unwrap_or_default();
+        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("session-{}-{nanos}-{count}", std::process::id()));
+        // `create_dir` (et non `create_dir_all`) : échoue si le dossier
+        // existe déjà, donc jamais deux WebView dans le même.
+        std::fs::create_dir(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(Self { path })
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for SessionDir {
+    fn drop(&mut self) {
+        let path = self.path.clone();
+        let spawned = std::thread::Builder::new()
+            .name("veloquin-webview-menage".into())
+            .spawn(move || {
+                remove_dir_patiently(&path, Duration::from_secs(15));
+            });
+        if let Err(error) = spawned {
+            log::warn!("effacement de la WebView impossible : {error}");
+        }
+    }
+}
+
+/// Efface tout le dossier des données de la WebView, toutes sessions
+/// confondues : au démarrage (plantage précédent) et à la fermeture, quand
+/// aucune WebView n'est ouverte. Les processus de WebView2 mettent un moment
+/// à se fermer après la WebView et gardent leurs fichiers ouverts jusque-là :
+/// on réessaie pendant `patience`, puis on laisse le prochain démarrage finir
+/// le ménage.
+///
+/// Retourne `true` seulement si le dossier est effacé (ou n'existait pas) ;
+/// `false` s'il reste des fichiers ou si son emplacement est inconnu.
 pub fn wipe_data(patience: Duration) -> bool {
-    let Some(dir) = data_dir() else {
-        return true;
+    let Some(root) = data_root() else {
+        log::warn!("dossier de la WebView introuvable : rien d'effacé");
+        return false;
     };
+    remove_dir_patiently(&root, patience)
+}
+
+fn remove_dir_patiently(dir: &std::path::Path, patience: Duration) -> bool {
     let step = Duration::from_millis(100);
     let mut waited = Duration::ZERO;
     loop {
-        match std::fs::remove_dir_all(&dir) {
+        match std::fs::remove_dir_all(dir) {
             Ok(()) => return true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
             Err(error) if waited >= patience => {
@@ -276,19 +349,6 @@ pub fn wipe_data(patience: Duration) -> bool {
                 waited += step;
             }
         }
-    }
-}
-
-/// Efface le dossier de données dans un thread à part, sans bloquer
-/// l'interface (après une bascule vers Servo).
-pub fn wipe_data_later() {
-    let spawned = std::thread::Builder::new()
-        .name("veloquin-webview-menage".into())
-        .spawn(|| {
-            wipe_data(Duration::from_secs(15));
-        });
-    if let Err(error) = spawned {
-        log::warn!("effacement de la WebView impossible : {error}");
     }
 }
 
@@ -318,4 +378,47 @@ pub fn show_popup(popup: &Window, visible: bool) {
     windows::show_popup(popup, visible);
     #[cfg(not(windows))]
     popup.set_visible(visible);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chaque_session_a_son_dossier() {
+        let root = tempfile::tempdir().unwrap();
+        let first = SessionDir::create_in(root.path()).unwrap();
+        let second = SessionDir::create_in(root.path()).unwrap();
+        assert_ne!(first.path(), second.path());
+        assert!(first.path().is_dir() && second.path().is_dir());
+    }
+
+    #[test]
+    fn le_menage_d_une_session_epargne_la_suivante() {
+        let root = tempfile::tempdir().unwrap();
+        let old = SessionDir::create_in(root.path()).unwrap();
+        let old_path = old.path().to_owned();
+        std::fs::write(old_path.join("cookies"), b"x").unwrap();
+        let new = SessionDir::create_in(root.path()).unwrap();
+        std::fs::write(new.path().join("cookies"), b"y").unwrap();
+        drop(old);
+        // Le ménage tourne dans un thread : on lui laisse un instant.
+        for _ in 0..50 {
+            if !old_path.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!old_path.exists());
+        assert_eq!(std::fs::read(new.path().join("cookies")).unwrap(), b"y");
+    }
+
+    #[test]
+    fn effacement_d_un_dossier_absent() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(remove_dir_patiently(
+            &root.path().join("absent"),
+            Duration::ZERO
+        ));
+    }
 }

@@ -12,11 +12,13 @@ pub mod address;
 pub mod bookmarks;
 pub mod engine;
 pub mod fuzzy;
+pub mod redirect;
 pub mod resource;
 pub mod zoom;
 
 pub use address::{HOME_URL, http_fallback, https_was_guessed, resolve};
 pub use bookmarks::{Bookmark, BookmarkError, Bookmarks, Suggestion};
 pub use engine::{Engine, EngineKind, ScriptCallback};
+pub use redirect::redirect_page;
 pub use resource::ResourceKind;
 pub use zoom::{zoom_in, zoom_out, zoom_percent};

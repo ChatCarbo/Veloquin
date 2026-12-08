@@ -14,15 +14,16 @@ use veloquin_core::{Engine, EngineKind, ScriptCallback};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler,
-    FocusChangedEventHandler, HistoryChangedEventHandler, NewWindowRequestedEventHandler,
-    SourceChangedEventHandler, WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
-    take_pwstr,
+    FocusChangedEventHandler, HistoryChangedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, SourceChangedEventHandler, WebResourceRequestedEventHandler,
+    ZoomFactorChangedEventHandler, take_pwstr,
 };
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{E_FAIL, HWND};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, VIRTUAL_KEY, VK_ADD, VK_CONTROL, VK_F6, VK_MENU,
     VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT,
 };
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongPtrW, SW_HIDE, SW_SHOWNOACTIVATE, SetWindowLongPtrW, ShowWindow,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -64,9 +65,31 @@ pub struct Inner {
 struct Shared {
     hooks: Hooks,
     /// Adresse de la page principale (dernière navigation acceptée) : sert à
-    /// reconnaître la requête de la page elle-même, jamais bloquée, et les
-    /// requêtes tierces.
+    /// reconnaître les requêtes tierces.
     page_url: RefCell<Option<Url>>,
+    /// Navigation de la page principale annoncée par `NavigationStarting`
+    /// et dont la requête n'est pas encore passée. WebView2 ne dit pas, dans
+    /// `WebResourceRequested`, quel cadre fait la requête : la première
+    /// requête `DOCUMENT` vers cette adresse est celle de la page, et elle
+    /// seule. Une iframe qui charge la même adresse ensuite est filtrée comme
+    /// toute iframe.
+    pending_main: RefCell<Option<Url>>,
+}
+
+/// Ce que `WebResourceRequested` fait d'une requête.
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Allow,
+    Block,
+    /// Page principale en GET avec des paramètres de pistage : remplacée
+    /// par une page qui repart vers l'adresse nettoyée.
+    Redirect(Url),
+}
+
+/// Même adresse, sans tenir compte du fragment (`#…`) : il est dans
+/// l'adresse de la navigation mais jamais dans celle de la requête.
+fn same_document(a: &Url, b: &Url) -> bool {
+    a[..url::Position::AfterQuery] == b[..url::Position::AfterQuery]
 }
 
 impl Shared {
@@ -83,16 +106,22 @@ fn rect(bounds: Bounds) -> Rect {
 }
 
 impl Inner {
-    pub fn new(parent: &Window, bounds: Bounds, url: &Url, hooks: Hooks) -> Result<Self, String> {
-        let dir = crate::data_dir().ok_or("pas de dossier de données pour la WebView")?;
-        std::fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-        let mut context = WebContext::new(Some(dir));
+    pub fn new(
+        parent: &Window,
+        bounds: Bounds,
+        url: &Url,
+        hooks: Hooks,
+        dir: &std::path::Path,
+    ) -> Result<Self, String> {
+        let mut context = WebContext::new(Some(dir.to_owned()));
+        // La première adresse est attendue d'emblée : sa requête peut partir
+        // avant que nos gestionnaires soient branchés.
         let shared = Rc::new(Shared {
             hooks,
-            page_url: RefCell::new(None),
+            page_url: RefCell::new(Some(url.clone())),
+            pending_main: RefCell::new(Some(url.clone())),
         });
 
-        let on_navigation = shared.clone();
         let on_load = shared.clone();
         let on_title = shared.clone();
         let on_download = shared.clone();
@@ -110,7 +139,6 @@ impl Inner {
             .with_general_autofill_enabled(false)
             .with_background_color((0xff, 0xff, 0xff, 0xff))
             .with_focused(true)
-            .with_navigation_handler(move |uri| on_navigation.navigation_starting(&uri))
             .with_on_page_load_handler(move |event, uri| {
                 on_load.send(match event {
                     PageLoadEvent::Started => Event::LoadStarted,
@@ -181,28 +209,31 @@ impl Inner {
 impl Shared {
     /// Toute navigation de la page principale, redirections comprises.
     /// Retourne `false` pour l'annuler.
-    fn navigation_starting(&self, uri: &str) -> bool {
-        let Ok(url) = Url::parse(uri) else {
-            return true;
-        };
-        if let Some(cleaned) = (self.hooks.clean_url)(&url) {
-            log::debug!("paramètres de pistage retirés : {url}");
+    ///
+    /// Le nettoyage des paramètres de pistage se fait d'ordinaire dans
+    /// `WebResourceRequested`, qui connaît la méthode : seule une requête GET
+    /// est remplacée, jamais un formulaire envoyé en POST. Une redirection
+    /// HTTP, elle, n'y repasse pas forcément : elle est nettoyée ici, en
+    /// annulant puis en rouvrant l'adresse propre. Une redirection garde
+    /// presque toujours la méthode GET (301, 302, 303) ; seules 307 et 308
+    /// gardent un POST, cas rare que WebView2 ne permet pas de distinguer
+    /// ici.
+    fn navigation_starting(&self, url: Url, redirected: bool) -> bool {
+        if redirected && let Some(cleaned) = (self.hooks.clean_url)(&url) {
+            log::debug!("paramètres de pistage retirés (redirection) : {url}");
             self.send(Event::Open(cleaned));
             return false;
         }
-        *self.page_url.borrow_mut() = Some(url);
+        *self.page_url.borrow_mut() = Some(url.clone());
+        *self.pending_main.borrow_mut() = Some(url);
         true
     }
 
-    fn resource_kind(&self, context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT, url: &Url) -> ResourceKind {
+    fn resource_kind(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceKind {
         match context {
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => {
-                if self.page_url.borrow().as_ref() == Some(url) {
-                    ResourceKind::MainFrame
-                } else {
-                    ResourceKind::SubFrame
-                }
-            }
+            // La page principale est reconnue avant (voir `verdict`) : tout
+            // autre document est un cadre.
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => ResourceKind::SubFrame,
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => ResourceKind::Stylesheet,
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => ResourceKind::Image,
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA
@@ -218,20 +249,42 @@ impl Shared {
         }
     }
 
-    /// Faut-il bloquer cette requête ?
-    fn should_block(&self, uri: &str, context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> bool {
+    /// Que faire de cette requête ?
+    fn verdict(
+        &self,
+        uri: &str,
+        method: &str,
+        context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+    ) -> Verdict {
         let Ok(url) = Url::parse(uri) else {
-            return false;
+            return Verdict::Allow;
         };
         if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
-            return false;
+            return Verdict::Allow;
         }
-        let kind = self.resource_kind(context, &url);
-        if kind == ResourceKind::MainFrame {
-            return false;
+        if context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
+            let mut pending = self.pending_main.borrow_mut();
+            if pending
+                .as_ref()
+                .is_some_and(|expected| same_document(expected, &url))
+            {
+                // La page elle-même : jamais bloquée, nettoyée si GET.
+                let expected = pending.take().unwrap_or(url);
+                if method.eq_ignore_ascii_case("GET")
+                    && let Some(cleaned) = (self.hooks.clean_url)(&expected)
+                {
+                    return Verdict::Redirect(cleaned);
+                }
+                return Verdict::Allow;
+            }
         }
+        let kind = Self::resource_kind(context);
         let page = self.page_url.borrow().clone();
-        (self.hooks.should_block)(&url, page.as_ref(), kind)
+        if (self.hooks.should_block)(&url, page.as_ref(), kind) {
+            Verdict::Block
+        } else {
+            Verdict::Allow
+        }
     }
 }
 
@@ -243,20 +296,39 @@ unsafe fn attach(webview: &WebView, shared: &Rc<Shared>) -> windows_core::Result
     let mut token = Default::default();
 
     unsafe {
-        // Pas de mots de passe enregistrés, pas de barre d'état de WebView2
-        // inutile : rien qui garde une trace.
-        if let Ok(settings) = core.Settings()?.cast::<ICoreWebView2Settings4>() {
-            let _ = settings.SetIsPasswordAutosaveEnabled(false);
+        // Obligatoire : le mode InPrivate (rien d'écrit sur disque de ce que
+        // les sites gardent). S'il n'est pas confirmé, la WebView est refusée
+        // et Veloquin reste sur Servo.
+        let profile = core
+            .cast::<ICoreWebView2_13>()
+            .and_then(|core13| core13.Profile())
+            .map_err(|error| {
+                windows_core::Error::new(
+                    E_FAIL,
+                    format!("mode InPrivate invérifiable ({error}) : moteur de secours refusé"),
+                )
+            })?;
+        let mut in_private = BOOL::default();
+        profile.IsInPrivateModeEnabled(&mut in_private)?;
+        if !in_private.as_bool() {
+            return Err(windows_core::Error::new(
+                E_FAIL,
+                "mode InPrivate inactif : moteur de secours refusé",
+            ));
         }
 
-        // Protection contre le pistage de WebView2 au niveau strict : bloque
-        // aussi une bonne part des cookies tiers, comme Servo dans Veloquin.
-        if let Ok(core13) = core.cast::<ICoreWebView2_13>()
-            && let Ok(profile) = core13.Profile()
-            && let Ok(profile3) = profile.cast::<ICoreWebView2Profile3>()
-        {
-            let _ = profile3
-                .SetPreferredTrackingPreventionLevel(COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT);
+        // Souhaitables, sans être bloquantes : pas de mots de passe
+        // enregistrés (le profil InPrivate n'en garderait pas, de toute
+        // façon) et protection contre le pistage de WebView2 au niveau
+        // strict, en plus des filtres de Veloquin. Un échec est signalé dans
+        // le journal, jamais ignoré en silence.
+        match password_autosave_off(&core) {
+            Ok(()) => {}
+            Err(error) => log::warn!("WebView2 : enregistrement des mots de passe : {error}"),
+        }
+        match strict_tracking_prevention(&profile) {
+            Ok(()) => {}
+            Err(error) => log::warn!("WebView2 : protection anti-pistage dégradée : {error}"),
         }
 
         // Blocage pub : toutes les requêtes, iframes et workers compris
@@ -282,15 +354,56 @@ unsafe fn attach(webview: &WebView, shared: &Rc<Shared>) -> windows_core::Result
                 let uri = take_pwstr(uri);
                 let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                 args.ResourceContext(&mut context)?;
-                if blocker.should_block(&uri, context) {
-                    log::debug!("bloqué (WebView2) : {uri}");
-                    let response = environment.CreateWebResourceResponse(
-                        None,
-                        403,
-                        &HSTRING::from("Blocked"),
-                        &HSTRING::new(),
-                    )?;
-                    args.SetResponse(&response)?;
+                let mut method = PWSTR::null();
+                request.Method(&mut method)?;
+                let method = take_pwstr(method);
+                match blocker.verdict(&uri, &method, context) {
+                    Verdict::Allow => {}
+                    Verdict::Block => {
+                        log::debug!("bloqué (WebView2) : {uri}");
+                        let response = environment.CreateWebResourceResponse(
+                            None,
+                            403,
+                            &HSTRING::from("Blocked"),
+                            &HSTRING::new(),
+                        )?;
+                        args.SetResponse(&response)?;
+                    }
+                    Verdict::Redirect(cleaned) => {
+                        log::debug!("paramètres de pistage retirés : {uri}");
+                        let page = veloquin_core::redirect_page(&cleaned);
+                        let body = SHCreateMemStream(Some(page.as_bytes()));
+                        let response = environment.CreateWebResourceResponse(
+                            body.as_ref(),
+                            200,
+                            &HSTRING::from("OK"),
+                            &HSTRING::from(
+                                "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store",
+                            ),
+                        )?;
+                        args.SetResponse(&response)?;
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
+        // Navigations de la page principale (liens, formulaires,
+        // redirections, Précédent…).
+        let navigation = shared.clone();
+        core.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut uri = PWSTR::null();
+                args.Uri(&mut uri)?;
+                let Ok(url) = Url::parse(&take_pwstr(uri)) else {
+                    return Ok(());
+                };
+                let mut redirected = BOOL::default();
+                args.IsRedirected(&mut redirected)?;
+                if !navigation.navigation_starting(url, redirected.as_bool()) {
+                    args.SetCancel(true)?;
                 }
                 Ok(())
             })),
@@ -400,6 +513,39 @@ unsafe fn attach(webview: &WebView, shared: &Rc<Shared>) -> windows_core::Result
             })),
             &mut token,
         )?;
+    }
+    Ok(())
+}
+
+/// Désactive l'enregistrement des mots de passe et vérifie qu'il l'est.
+unsafe fn password_autosave_off(core: &ICoreWebView2) -> windows_core::Result<()> {
+    unsafe {
+        let settings = core.Settings()?.cast::<ICoreWebView2Settings4>()?;
+        settings.SetIsPasswordAutosaveEnabled(false)?;
+        let mut enabled = BOOL::default();
+        settings.IsPasswordAutosaveEnabled(&mut enabled)?;
+        if enabled.as_bool() {
+            return Err(windows_core::Error::new(E_FAIL, "toujours actif"));
+        }
+    }
+    Ok(())
+}
+
+/// Protection contre le pistage de WebView2 au niveau strict (bloque aussi
+/// une bonne part des cookies tiers, comme Servo dans Veloquin), vérifiée.
+unsafe fn strict_tracking_prevention(profile: &ICoreWebView2Profile) -> windows_core::Result<()> {
+    unsafe {
+        let profile3 = profile.cast::<ICoreWebView2Profile3>()?;
+        profile3
+            .SetPreferredTrackingPreventionLevel(COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT)?;
+        let mut level = COREWEBVIEW2_TRACKING_PREVENTION_LEVEL::default();
+        profile3.PreferredTrackingPreventionLevel(&mut level)?;
+        if level != COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT {
+            return Err(windows_core::Error::new(
+                E_FAIL,
+                format!("niveau {} au lieu de strict", level.0),
+            ));
+        }
     }
     Ok(())
 }
@@ -556,6 +702,105 @@ pub fn show_popup(popup: &Window, visible: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DOCUMENT: COREWEBVIEW2_WEB_RESOURCE_CONTEXT = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
+
+    /// Filtre de test : bloque tous les cadres et tout `ads.example`.
+    fn shared(first: &str) -> Shared {
+        let url = Url::parse(first).unwrap();
+        Shared {
+            hooks: Hooks {
+                should_block: Rc::new(|url: &Url, _: Option<&Url>, kind| {
+                    kind == ResourceKind::SubFrame || url.host_str() == Some("ads.example")
+                }),
+                clean_url: |url| {
+                    url.query()
+                        .is_some_and(|query| query.contains("utm_source"))
+                        .then(|| {
+                            let mut cleaned = url.clone();
+                            cleaned.set_query(None);
+                            cleaned
+                        })
+                },
+                on_event: Rc::new(|_| {}),
+            },
+            page_url: RefCell::new(Some(url.clone())),
+            pending_main: RefCell::new(Some(url)),
+        }
+    }
+
+    #[test]
+    fn iframe_de_la_meme_adresse_filtree() {
+        let state = shared("https://site.example/page");
+        // La page elle-même passe, une seule fois.
+        assert_eq!(
+            state.verdict("https://site.example/page", "GET", DOCUMENT),
+            Verdict::Allow
+        );
+        // Une iframe de la même adresse est un cadre comme un autre.
+        assert_eq!(
+            state.verdict("https://site.example/page", "GET", DOCUMENT),
+            Verdict::Block
+        );
+        // Navigation suivante de la page principale : à nouveau permise.
+        assert!(state.navigation_starting(Url::parse("https://site.example/b").unwrap(), false));
+        assert_eq!(
+            state.verdict("https://site.example/b", "GET", DOCUMENT),
+            Verdict::Allow
+        );
+    }
+
+    #[test]
+    fn fragment_ignore() {
+        let state = shared("https://site.example/page#section");
+        assert_eq!(
+            state.verdict("https://site.example/page", "GET", DOCUMENT),
+            Verdict::Allow
+        );
+    }
+
+    #[test]
+    fn nettoyage_en_get_seulement() {
+        let state = shared("https://site.example/a?utm_source=x#haut");
+        assert_eq!(
+            state.verdict("https://site.example/a?utm_source=x", "GET", DOCUMENT),
+            Verdict::Redirect(Url::parse("https://site.example/a#haut").unwrap())
+        );
+        // Formulaire envoyé en POST : laissé tel quel, corps compris.
+        let state = shared("https://site.example/a?utm_source=x");
+        assert_eq!(
+            state.verdict("https://site.example/a?utm_source=x", "POST", DOCUMENT),
+            Verdict::Allow
+        );
+    }
+
+    #[test]
+    fn redirection_nettoyee_avant_le_depart() {
+        let state = shared("https://site.example/");
+        assert!(!state.navigation_starting(
+            Url::parse("https://site.example/b?utm_source=x").unwrap(),
+            true
+        ));
+        // Sans paramètre de pistage, la redirection suit son cours.
+        assert!(state.navigation_starting(Url::parse("https://site.example/c").unwrap(), true));
+    }
+
+    #[test]
+    fn requetes_tierces_filtrees() {
+        let state = shared("https://site.example/");
+        assert_eq!(
+            state.verdict(
+                "https://ads.example/a.js",
+                "GET",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT
+            ),
+            Verdict::Block
+        );
+        assert_eq!(
+            state.verdict("data:text/html,x", "GET", DOCUMENT),
+            Verdict::Allow
+        );
+    }
 
     #[test]
     fn raccourcis() {
