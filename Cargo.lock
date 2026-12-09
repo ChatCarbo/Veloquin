@@ -10111,6 +10111,7 @@ dependencies = [
 name = "veloquin"
 version = "0.4.1"
 dependencies = [
+ "content-security-policy",
  "dirs 6.0.0",
  "euclid",
  "glow",
@@ -10149,6 +10150,7 @@ version = "0.4.1"
 dependencies = [
  "postcard",
  "serde",
+ "serde_json",
  "url",
 ]
 

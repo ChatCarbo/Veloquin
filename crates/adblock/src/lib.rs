@@ -239,24 +239,4 @@ example.org##.encart
         let ailleurs = blocker.page_cosmetics(&url("https://autre.example/"));
         assert!(ailleurs.hide_selectors.is_empty());
     }
-
-    #[test]
-    fn destinations_servo() {
-        assert_eq!(
-            ResourceKind::from_destination("Document", true),
-            ResourceKind::MainFrame
-        );
-        assert_eq!(
-            ResourceKind::from_destination("Document", false),
-            ResourceKind::SubFrame
-        );
-        assert_eq!(
-            ResourceKind::from_destination("None", false),
-            ResourceKind::XmlHttpRequest
-        );
-        assert_eq!(
-            ResourceKind::from_destination("Style", false),
-            ResourceKind::Stylesheet
-        );
-    }
 }

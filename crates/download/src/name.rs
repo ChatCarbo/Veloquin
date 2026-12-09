@@ -265,6 +265,21 @@ pub fn part_path(path: &Path) -> PathBuf {
     PathBuf::from(part)
 }
 
+/// Est-ce un fichier en cours de Veloquin (`*.veloquin.part`) ?
+pub fn is_part(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().ends_with(PART_SUFFIX))
+}
+
+/// Nom final qui correspond à un fichier en cours.
+pub fn final_of_part(part: &Path) -> Option<PathBuf> {
+    let name = part.file_name()?.to_str()?;
+    let stem = name
+        .strip_suffix(PART_SUFFIX)
+        .filter(|stem| !stem.is_empty())?;
+    Some(part.with_file_name(stem))
+}
+
 /// Candidats successifs : « a.zip », « a (1).zip », « a (2).zip »…
 pub fn candidate(dir: &Path, name: &str, index: u32) -> PathBuf {
     if index == 0 {

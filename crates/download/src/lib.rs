@@ -6,9 +6,14 @@
 //!
 //! Servo 0.8 n'a aucune API de téléchargement : l'application repère le
 //! fichier (voir crates/app), annule ou quitte le chargement de Servo, puis
-//! le retélécharge ici avec `reqwest`, avec les cookies du site. Le fichier
-//! s'écrit dans le dossier Téléchargements sous un nom temporaire
-//! (`nom.veloquin.part`), renommé à la fin. Après une coupure réseau, la
+//! le retélécharge ici avec `reqwest`, avec les cookies du site. Le nom
+//! final est réservé dès le départ par un fichier vide créé de façon
+//! atomique (`create_new`, comme Firefox) : deux téléchargements n'ont
+//! jamais le même nom et aucun fichier existant n'est écrasé. Le contenu
+//! s'écrit à côté sous un nom temporaire (`nom.veloquin.part`), qui prend
+//! la place du fichier vide à la fin. Sous Windows, il porte la marque
+//! « venu d'Internet » (Mark of the Web), comme avec les autres
+//! navigateurs : SmartScreen et Smart App Control le vérifient. Après une coupure réseau, la
 //! suite est redemandée avec l'en-tête HTTP `Range`, sans rien demander à
 //! l'utilisateur. Les fichiers inachevés sont effacés à la fermeture (et au
 //! démarrage, après un plantage).
@@ -122,7 +127,8 @@ pub enum Notice {
 struct Shared {
     cancelled: AtomicBool,
     active: AtomicUsize,
-    /// Fichiers en cours, à effacer si Veloquin se ferme avant la fin.
+    /// Fichiers à nous, à effacer si Veloquin se ferme avant la fin : les
+    /// `.veloquin.part` et les fichiers vides qui réservent les noms.
     parts: Mutex<HashSet<PathBuf>>,
     notices: Mutex<Vec<Notice>>,
     /// Avancement par téléchargement (clé = numéro du fil).
@@ -290,6 +296,11 @@ impl Downloader {
         }
         let parts = std::mem::take(&mut *self.shared.parts.lock().unwrap());
         for part in parts {
+            if !name::is_part(&part) {
+                // Nom réservé : effacé seulement s'il est encore vide.
+                release_placeholder(&part);
+                continue;
+            }
             match std::fs::remove_file(&part) {
                 Ok(()) => log::info!("téléchargement inachevé effacé : {}", part.display()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -310,20 +321,51 @@ pub fn download_dir() -> Option<PathBuf> {
     dirs::download_dir().or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
 }
 
-/// Efface les `*.veloquin.part` qu'un plantage a laissés.
+/// Efface ce qu'un plantage a laissé, et seulement ce qui est à Veloquin :
+/// les `*.veloquin.part`, et le fichier vide qui réservait leur nom final.
+/// Un fichier final non vide n'est jamais touché.
 fn clean_leftovers(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name.to_string_lossy().ends_with(PART_SUFFIX)
-            && entry.file_type().is_ok_and(|kind| kind.is_file())
-        {
-            log::info!("reste d'un téléchargement interrompu effacé : {name:?}");
-            let _ = std::fs::remove_file(entry.path());
+        let path = entry.path();
+        if name::is_part(&path) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            log::info!(
+                "reste d'un téléchargement interrompu effacé : {:?}",
+                entry.file_name()
+            );
+            let _ = std::fs::remove_file(&path);
+            if let Some(reserved) = name::final_of_part(&path) {
+                release_placeholder(&reserved);
+            }
         }
     }
+}
+
+/// Efface un fichier qui réservait un nom, s'il est encore vide (donc
+/// jamais rempli, ni par nous ni par quelqu'un d'autre).
+fn release_placeholder(path: &Path) {
+    if std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == 0) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Marque « venu d'Internet » (Mark of the Web) : flux NTFS
+/// `Zone.Identifier`, zone 3 (Internet). Sans l'adresse d'origine : rien
+/// sur le disque ne dit d'où vient le fichier. Sans effet hors de Windows ou
+/// sur un disque qui n'a pas de flux (FAT, exFAT).
+fn mark_of_the_web(path: &Path) {
+    #[cfg(windows)]
+    {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        if let Err(error) = std::fs::write(&stream, b"[ZoneTransfer]\r\nZoneId=3\r\n") {
+            log::info!("{} : marque Internet non posée ({error})", path.display());
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
 }
 
 struct Job {
@@ -466,31 +508,38 @@ impl Job {
         let part = name::part_path(&path);
         let outcome = self.receive(response, &mut file, &name);
         drop(file);
-        match outcome {
-            Ok(()) => {}
-            Err(reason) => {
-                let _ = std::fs::remove_file(&part);
-                self.shared.parts.lock().unwrap().remove(&part);
-                return reason.map(|reason| Outcome::Failed { name, reason });
-            }
+        if let Err(reason) = outcome {
+            self.discard(&part, &path);
+            return reason.map(|reason| Outcome::Failed { name, reason });
         }
-        // Le nom a pu être pris entre-temps : on renumérote.
-        let final_path = if path.exists() {
-            match (1..1000)
-                .map(|index| name::candidate(&self.dir, &name, index))
-                .find(|candidate| !candidate.exists() && !name::part_path(candidate).exists())
-            {
-                Some(free) => free,
-                None => path.clone(),
-            }
-        } else {
+        // Le fichier vide réservé prend le contenu. S'il a été rempli
+        // entre-temps (il n'est plus à nous), on réserve un autre nom :
+        // jamais d'écrasement.
+        let final_path = if std::fs::metadata(&path).is_ok_and(|meta| meta.len() == 0) {
             path.clone()
+        } else {
+            match self.reserve_name(&name) {
+                Ok(other) => other,
+                Err(error) => {
+                    self.discard(&part, &path);
+                    return fail(name, Failure::Disk(error.to_string()));
+                }
+            }
         };
         let renamed = std::fs::rename(&part, &final_path);
-        self.shared.parts.lock().unwrap().remove(&part);
         if let Err(error) = renamed {
-            let _ = std::fs::remove_file(&part);
+            self.discard(&part, &path);
+            release_placeholder(&final_path);
+            self.shared.parts.lock().unwrap().remove(&final_path);
             return fail(name, Failure::Disk(error.to_string()));
+        }
+        {
+            let mut parts = self.shared.parts.lock().unwrap();
+            parts.remove(&part);
+            parts.remove(&final_path);
+        }
+        if final_path != path {
+            self.discard(&part, &path);
         }
         log::info!("téléchargement terminé : {}", final_path.display());
         let shown = final_path
@@ -503,25 +552,68 @@ impl Job {
         })
     }
 
-    /// Choisit un nom libre et crée son fichier `.veloquin.part`.
+    /// Réserve un nom libre (fichier vide créé atomiquement) et crée son
+    /// fichier `.veloquin.part`. Échoue s'il n'y a aucun nom libre : jamais
+    /// de repli sur un nom déjà pris.
     fn reserve(&self, name: &str) -> io::Result<(PathBuf, File)> {
-        std::fs::create_dir_all(&self.dir)?;
-        for index in 0..1000 {
-            let path = name::candidate(&self.dir, name, index);
-            if path.exists() {
-                continue;
-            }
+        // Noms dont le `.veloquin.part` existe déjà (autre téléchargement) :
+        // gardés réservés le temps de chercher plus loin, puis rendus.
+        let mut skipped = Vec::new();
+        let result = loop {
+            let path = match self.reserve_name(name) {
+                Ok(path) => path,
+                Err(error) => break Err(error),
+            };
             let part = name::part_path(&path);
             match OpenOptions::new().write(true).create_new(true).open(&part) {
                 Ok(file) => {
-                    self.shared.parts.lock().unwrap().insert(part);
-                    return Ok((path, file));
+                    self.shared.parts.lock().unwrap().insert(part.clone());
+                    mark_of_the_web(&part);
+                    break Ok((path, file));
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => skipped.push(path),
+                Err(error) => {
+                    self.release(&path);
+                    break Err(error);
+                }
+            }
+        };
+        for path in skipped {
+            self.release(&path);
+        }
+        result
+    }
+
+    /// Premier nom libre (« a.zip », « a (1).zip »…), réservé par un fichier
+    /// vide créé avec `create_new` : atomique, n'écrase jamais rien.
+    fn reserve_name(&self, name: &str) -> io::Result<PathBuf> {
+        std::fs::create_dir_all(&self.dir)?;
+        for index in 0..1000 {
+            let path = name::candidate(&self.dir, name, index);
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => {
+                    self.shared.parts.lock().unwrap().insert(path.clone());
+                    return Ok(path);
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
         }
         Err(io::Error::other("aucun nom libre"))
+    }
+
+    /// Rend un nom réservé : le fichier vide est effacé.
+    fn release(&self, path: &Path) {
+        release_placeholder(path);
+        self.shared.parts.lock().unwrap().remove(path);
+    }
+
+    /// Téléchargement abandonné : efface son `.veloquin.part` et rend son
+    /// nom.
+    fn discard(&self, part: &Path, path: &Path) {
+        let _ = std::fs::remove_file(part);
+        self.shared.parts.lock().unwrap().remove(part);
+        self.release(path);
     }
 
     /// Reçoit le corps, en reprenant après chaque coupure. `Err(None)` =

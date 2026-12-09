@@ -21,6 +21,10 @@ veloquin-adblock.workspace = true
 veloquin-download.workspace = true
 veloquin-webview.workspace = true
 servo.workspace = true
+# Type `Destination` des requêtes Servo (non réexporté par Servo 0.8) :
+# même version que celle de Servo, sinon le type diffère et la compilation
+# échoue (voulu : à revoir à chaque montée de Servo).
+content-security-policy = "=0.9.0"
 winit.workspace = true
 euclid.workspace = true
 url.workspace = true

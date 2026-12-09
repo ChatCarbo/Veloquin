@@ -73,12 +73,20 @@ pub enum Event {
     },
 }
 
-/// Premier nom libre : « a.zip », « a (1).zip »…
-pub fn unique_path(path: &std::path::Path) -> std::path::PathBuf {
-    if !path.exists() {
-        return path.to_owned();
-    }
+/// Réserve le premier nom libre (« a.zip », « a (1).zip »…) en y créant un
+/// fichier vide, de façon atomique (`create_new`) : deux téléchargements
+/// simultanés n'obtiennent jamais le même nom, et un fichier existant n'est
+/// jamais écrasé. WebView2 écrit ensuite le fichier téléchargé à la place de
+/// ce fichier vide, qui est à nous.
+///
+/// `None` si aucun nom n'est libre (ou si le dossier est inutilisable) : le
+/// téléchargement est alors refusé.
+pub fn reserve_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let dir = path.parent().unwrap_or(std::path::Path::new(""));
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        log::warn!("{} : {error}", dir.display());
+        return None;
+    }
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -91,10 +99,32 @@ pub fn unique_path(path: &std::path::Path) -> std::path::PathBuf {
         .or_else(|| name.rfind('.').filter(|&cut| cut > 0))
         .unwrap_or(name.len());
     let (stem, extension) = name.split_at(cut);
-    (1..1000)
-        .map(|index| dir.join(format!("{stem} ({index}){extension}")))
-        .find(|candidate| !candidate.exists())
-        .unwrap_or_else(|| path.to_owned())
+    let candidates = std::iter::once(path.to_owned())
+        .chain((1..1000).map(|index| dir.join(format!("{stem} ({index}){extension}"))));
+    for candidate in candidates {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(_) => return Some(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                log::warn!("{} : {error}", candidate.display());
+                return None;
+            }
+        }
+    }
+    log::warn!("aucun nom libre pour {}", path.display());
+    None
+}
+
+/// Efface un fichier réservé par [`reserve_path`] quand le téléchargement
+/// n'a pas abouti, seulement s'il est encore vide (donc à nous).
+pub fn release_reserved(path: &std::path::Path) {
+    if std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == 0) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Raccourcis de Veloquin que la WebView laisse passer à l'application.
@@ -411,6 +441,35 @@ mod tests {
         }
         assert!(!old_path.exists());
         assert_eq!(std::fs::read(new.path().join("cookies")).unwrap(), b"y");
+    }
+
+    #[test]
+    fn noms_reserves_sans_ecraser() {
+        let dir = tempfile::tempdir().unwrap();
+        let wanted = dir.path().join("a.tar.gz");
+        std::fs::write(&wanted, b"existant").unwrap();
+        let first = reserve_path(&wanted).unwrap();
+        let second = reserve_path(&wanted).unwrap();
+        assert_eq!(first, dir.path().join("a (1).tar.gz"));
+        assert_eq!(second, dir.path().join("a (2).tar.gz"));
+        // Le fichier existant n'est pas touché.
+        assert_eq!(std::fs::read(&wanted).unwrap(), b"existant");
+        // Un réservé encore vide est effacé, un fichier rempli jamais.
+        release_reserved(&first);
+        assert!(!first.exists());
+        release_reserved(&wanted);
+        assert!(wanted.exists());
+    }
+
+    #[test]
+    fn refus_quand_aucun_nom_n_est_libre() {
+        let dir = tempfile::tempdir().unwrap();
+        let wanted = dir.path().join("plein.bin");
+        std::fs::write(&wanted, b"x").unwrap();
+        for index in 1..1000 {
+            std::fs::write(dir.path().join(format!("plein ({index}).bin")), b"x").unwrap();
+        }
+        assert_eq!(reserve_path(&wanted), None);
     }
 
     #[test]

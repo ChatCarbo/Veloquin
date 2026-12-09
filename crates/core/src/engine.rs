@@ -62,7 +62,11 @@ pub trait Engine {
     fn set_zoom(&self, zoom: f32);
     /// Donne (ou retire) le clavier à la page.
     fn set_focused(&self, focused: bool);
-    /// Exécute un script dans la page (filtres cosmétiques).
+    /// Exécute un script dans la page (filtres cosmétiques). `callback` est
+    /// appelé au plus une fois : avec le résultat, ou avec `None` si le
+    /// script échoue, y compris quand le moteur le refuse d'emblée. Il peut
+    /// arriver après un changement de page : l'appelant vérifie que la page
+    /// est toujours la même.
     fn run_script(&self, script: String, callback: ScriptCallback);
 }
 

@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use content_security_policy::Destination;
 use servo::{EventLoopWaker, WebView};
 use url::Url;
 use veloquin_adblock::cosmetic::{hide_css, page_script, parse_collected};
@@ -40,7 +41,8 @@ pub struct Blocking {
     generation: Cell<u64>,
     /// Scripts à exécuter au prochain tour : Servo 0.8 panique si l'on
     /// appelle `evaluate_javascript` depuis le rappel d'un autre script.
-    pending_scripts: RefCell<Vec<String>>,
+    /// Chacun garde la page (génération) pour laquelle il a été fait.
+    pending_scripts: RefCell<Vec<(u64, String)>>,
     blocked: Cell<u64>,
 }
 
@@ -101,8 +103,12 @@ impl Blocking {
     pub fn poll(&self, page: Option<&dyn Engine>) {
         let scripts = std::mem::take(&mut *self.pending_scripts.borrow_mut());
         if let Some(page) = page {
-            for script in scripts {
-                page.run_script(script, Box::new(|_| {}));
+            let generation = self.generation.get();
+            for (made_for, script) in scripts {
+                // Fait pour une page déjà quittée : jamais injecté ailleurs.
+                if made_for == generation {
+                    page.run_script(script, Box::new(|_| {}));
+                }
             }
         }
         match self.updates.try_recv() {
@@ -120,10 +126,7 @@ impl Blocking {
 
     /// Décide du sort d'une requête d'une page Servo.
     pub fn should_block(&self, page: &WebView, request: &servo::WebResourceRequest) -> bool {
-        let kind = ResourceKind::from_destination(
-            &format!("{:?}", request.destination),
-            request.is_for_main_frame,
-        );
+        let kind = resource_kind(request.destination, request.is_for_main_frame);
         let source = request
             .referrer_url
             .as_ref()
@@ -201,10 +204,41 @@ impl Blocking {
                 );
                 if !selectors.is_empty() {
                     let script = page_script(&hide_css(&selectors), false);
-                    this.pending_scripts.borrow_mut().push(script);
+                    this.pending_scripts.borrow_mut().push((generation, script));
                 }
             }),
         );
+    }
+}
+
+/// Type d'une requête Servo, d'après sa `Destination` Fetch.
+///
+/// Servo 0.8 ne réexporte pas ce type : il vient de la crate
+/// `content-security-policy` (même version que Servo, voir Cargo.toml).
+/// Le `match` est exhaustif, sans cas par défaut : si une montée de Servo
+/// change de version de cette crate (type différent) ou ajoute une
+/// destination, la compilation échoue au lieu de classer la requête au
+/// hasard.
+pub fn resource_kind(destination: Destination, is_main_frame: bool) -> ResourceKind {
+    match destination {
+        Destination::Document if is_main_frame => ResourceKind::MainFrame,
+        Destination::Document | Destination::Frame | Destination::IFrame => ResourceKind::SubFrame,
+        Destination::Script
+        | Destination::Worker
+        | Destination::SharedWorker
+        | Destination::ServiceWorker
+        | Destination::AudioWorklet
+        | Destination::PaintWorklet
+        | Destination::Xslt => ResourceKind::Script,
+        Destination::Style => ResourceKind::Stylesheet,
+        Destination::Image => ResourceKind::Image,
+        Destination::Font => ResourceKind::Font,
+        Destination::Audio | Destination::Video | Destination::Track => ResourceKind::Media,
+        Destination::Object | Destination::Embed => ResourceKind::Object,
+        // `fetch()` et XHR n'ont pas de destination.
+        Destination::None | Destination::Json | Destination::Text => ResourceKind::XmlHttpRequest,
+        Destination::Report => ResourceKind::Ping,
+        Destination::Manifest | Destination::WebIdentity => ResourceKind::Other,
     }
 }
 
@@ -238,4 +272,41 @@ pub fn redirect_response(url: Url) -> servo::WebResourceResponse {
 
 pub fn redirect_body(cleaned: &Url) -> Vec<u8> {
     veloquin_core::redirect_page(cleaned).into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_de_requete() {
+        assert_eq!(
+            resource_kind(Destination::Document, true),
+            ResourceKind::MainFrame
+        );
+        assert_eq!(
+            resource_kind(Destination::Document, false),
+            ResourceKind::SubFrame
+        );
+        assert_eq!(
+            resource_kind(Destination::IFrame, false),
+            ResourceKind::SubFrame
+        );
+        assert_eq!(
+            resource_kind(Destination::None, false),
+            ResourceKind::XmlHttpRequest
+        );
+        assert_eq!(
+            resource_kind(Destination::Style, false),
+            ResourceKind::Stylesheet
+        );
+        assert_eq!(
+            resource_kind(Destination::Worker, false),
+            ResourceKind::Script
+        );
+        assert_eq!(
+            resource_kind(Destination::Report, false),
+            ResourceKind::Ping
+        );
+    }
 }

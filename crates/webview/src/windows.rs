@@ -6,6 +6,7 @@
 //! de WebView2 pour ce que wry n'expose pas.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use url::Url;
@@ -15,8 +16,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler,
     FocusChangedEventHandler, HistoryChangedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, SourceChangedEventHandler, WebResourceRequestedEventHandler,
-    ZoomFactorChangedEventHandler, take_pwstr,
+    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler,
+    WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{E_FAIL, HWND};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -56,9 +57,23 @@ pub fn runtime_version() -> Option<String> {
 }
 
 pub struct Inner {
-    webview: WebView,
+    webview: std::mem::ManuallyDrop<WebView>,
     /// Gardé pour la durée de vie de la WebView.
     _context: WebContext,
+    shared: Rc<Shared>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // La WebView d'abord : ses téléchargements en cours sont annulés.
+        // SAFETY : `webview` n'est plus utilisé après.
+        unsafe { std::mem::ManuallyDrop::drop(&mut self.webview) };
+        // Puis les fichiers vides réservés pour eux. Un fichier que
+        // WebView2 a déjà rempli n'est jamais touché.
+        for (_, reserved) in self.shared.reserved.borrow_mut().drain(..) {
+            crate::release_reserved(&reserved);
+        }
+    }
 }
 
 /// État partagé avec les gestionnaires d'événements de WebView2.
@@ -74,6 +89,10 @@ struct Shared {
     /// seule. Une iframe qui charge la même adresse ensuite est filtrée comme
     /// toute iframe.
     pending_main: RefCell<Option<Url>>,
+    /// Téléchargements en cours : adresse et fichier réservé (vide tant que
+    /// WebView2 n'a pas fini). Les réservations restantes sont effacées
+    /// quand la WebView se ferme (téléchargement annulé).
+    reserved: RefCell<Vec<(String, PathBuf)>>,
 }
 
 /// Ce que `WebResourceRequested` fait d'une requête.
@@ -120,6 +139,7 @@ impl Inner {
             hooks,
             page_url: RefCell::new(Some(url.clone())),
             pending_main: RefCell::new(Some(url.clone())),
+            reserved: RefCell::new(Vec::new()),
         });
 
         let on_load = shared.clone();
@@ -157,11 +177,27 @@ impl Inner {
             // fenêtre de fin. Un téléchargement en cours est annulé quand la
             // WebView se ferme (bascule ou fermeture), et Chromium efface
             // alors le fichier inachevé.
-            .with_download_started_handler(move |_uri, path| {
+            .with_download_started_handler(move |uri, path| {
                 if path.as_os_str().is_empty() {
                     return false;
                 }
-                *path = crate::unique_path(path);
+                // Nom réservé atomiquement : jamais un fichier existant
+                // écrasé (WebView2 écraserait le chemin donné). Sans nom
+                // libre, le téléchargement est refusé.
+                let Some(reserved) = crate::reserve_path(path) else {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    on_download.send(Event::DownloadEnded {
+                        name,
+                        path: None,
+                        ok: false,
+                    });
+                    return false;
+                };
+                *path = reserved;
+                on_download.reserved.borrow_mut().push((uri, path.clone()));
                 let name = path
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
@@ -170,8 +206,22 @@ impl Inner {
                 true
             })
             .with_download_completed_handler(move |uri, path, ok| {
+                // Fin (réussie ou non) : la réservation est rendue ; en cas
+                // d'échec, le fichier vide réservé est effacé.
+                let reserved = {
+                    let mut list = on_download_end.reserved.borrow_mut();
+                    let index = list.iter().position(|(from, reserved)| match &path {
+                        Some(path) => reserved == path,
+                        None => *from == uri,
+                    });
+                    index.map(|index| list.remove(index).1)
+                };
+                if !ok && let Some(reserved) = &reserved {
+                    crate::release_reserved(reserved);
+                }
                 let name = path
                     .as_deref()
+                    .or(reserved.as_deref())
                     .and_then(|path| path.file_name())
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| uri.rsplit('/').next().unwrap_or_default().to_owned());
@@ -188,8 +238,9 @@ impl Inner {
         unsafe { attach(&webview, &shared) }.map_err(|error| format!("WebView2 : {error}"))?;
         log::info!("WebView2 {} prête", runtime_version().unwrap_or_default());
         Ok(Self {
-            webview,
+            webview: std::mem::ManuallyDrop::new(webview),
             _context: context,
+            shared,
         })
     }
 
@@ -432,6 +483,29 @@ unsafe fn attach(webview: &WebView, shared: &Rc<Shared>) -> windows_core::Result
             &mut token,
         )?;
 
+        // Permissions sensibles (spec, « Permissions ») : refusées par
+        // défaut, sans question. Seules la caméra, le micro et l'accès à un
+        // fichier choisi par l'utilisateur gardent la question de WebView2,
+        // qui demande à chaque fois une confirmation explicite. Rien n'est
+        // retenu d'une fois sur l'autre.
+        core.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                args.PermissionKind(&mut kind)?;
+                let state = permission_state(kind);
+                if state == COREWEBVIEW2_PERMISSION_STATE_DENY {
+                    log::info!("permission {} refusée", kind.0);
+                }
+                if let Ok(args3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                    let _ = args3.SetSavesInProfile(false);
+                }
+                args.SetState(state)?;
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
         // Adresse qui change sans navigation (history.pushState).
         let source = shared.clone();
         core.add_SourceChanged(
@@ -515,6 +589,23 @@ unsafe fn attach(webview: &WebView, shared: &Rc<Shared>) -> windows_core::Result
         )?;
     }
     Ok(())
+}
+
+/// Réponse de Veloquin à une demande de permission de la page.
+/// `DEFAULT` = WebView2 pose la question à l'utilisateur.
+fn permission_state(kind: COREWEBVIEW2_PERMISSION_KIND) -> COREWEBVIEW2_PERMISSION_STATE {
+    match kind {
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA
+        | COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+        | COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+        // Lecture automatique des médias : réglage de confort, pas une
+        // donnée personnelle ; WebView2 applique sa règle habituelle.
+        COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY => COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+        // Position, notifications, presse-papiers, capteurs, MIDI, polices
+        // installées (empreinte), gestion des fenêtres, téléchargements
+        // multiples, et tout type inconnu ou ajouté plus tard.
+        _ => COREWEBVIEW2_PERMISSION_STATE_DENY,
+    }
 }
 
 /// Désactive l'enregistrement des mots de passe et vérifie qu'il l'est.
@@ -645,18 +736,31 @@ impl Engine for Inner {
         // Le résultat arrive encodé en JSON : une chaîne est entre guillemets.
         // Appel COM direct : wry demande un rappel `Send`, inutile ici (le
         // résultat revient sur le thread de l'interface).
+        //
+        // Le rappel est appelé une seule fois : par WebView2 avec le
+        // résultat, ou tout de suite avec `None` si `ExecuteScript` échoue
+        // d'emblée (WebView fermée, par exemple) : jamais d'opération laissée
+        // en attente.
+        let slot = Rc::new(RefCell::new(Some(callback)));
+        let pending = slot.clone();
         let core = self.webview.webview();
         let handler = ExecuteScriptCompletedHandler::create(Box::new(move |result, json| {
             let value = match (result, serde_json::from_str(&json)) {
                 (Ok(()), Ok(serde_json::Value::String(text))) => Some(text),
                 _ => None,
             };
-            callback(value);
+            if let Some(callback) = pending.borrow_mut().take() {
+                callback(value);
+            }
             Ok(())
         }));
         // SAFETY : appel COM sur le thread de la WebView.
         if let Err(error) = unsafe { core.ExecuteScript(&HSTRING::from(script), &handler) } {
             log::debug!("WebView2 : script non exécuté : {error}");
+            let callback = slot.borrow_mut().take();
+            if let Some(callback) = callback {
+                callback(None);
+            }
         }
     }
 }
@@ -726,6 +830,7 @@ mod tests {
             },
             page_url: RefCell::new(Some(url.clone())),
             pending_main: RefCell::new(Some(url)),
+            reserved: RefCell::new(Vec::new()),
         }
     }
 
@@ -817,5 +922,32 @@ mod tests {
             Some(Shortcut::ZoomReset)
         );
         assert_eq!(shortcut_for(u32::from(VK_ADD.0), false, false), None);
+    }
+
+    #[test]
+    fn permissions_refusees_par_defaut() {
+        for kind in [
+            COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
+            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+            COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS,
+            COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS,
+            COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES,
+            COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT,
+            COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS,
+            COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION,
+            COREWEBVIEW2_PERMISSION_KIND(999),
+        ] {
+            assert_eq!(permission_state(kind), COREWEBVIEW2_PERMISSION_STATE_DENY);
+        }
+        for kind in [
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+        ] {
+            assert_eq!(
+                permission_state(kind),
+                COREWEBVIEW2_PERMISSION_STATE_DEFAULT
+            );
+        }
     }
 }
