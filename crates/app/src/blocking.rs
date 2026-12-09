@@ -237,11 +237,5 @@ pub fn redirect_response(url: Url) -> servo::WebResourceResponse {
 }
 
 pub fn redirect_body(cleaned: &Url) -> Vec<u8> {
-    // L'URL est déjà encodée par `url` : ni guillemet ni chevron bruts.
-    let target = cleaned.as_str().replace('\\', "%5C").replace('"', "%22");
-    format!(
-        "<!doctype html><meta name=\"referrer\" content=\"no-referrer\">\
-         <script>location.replace(\"{target}\")</script>"
-    )
-    .into_bytes()
+    veloquin_core::redirect_page(cleaned).into_bytes()
 }

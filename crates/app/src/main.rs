@@ -914,9 +914,9 @@ impl AppState {
             EngineKind::System => {
                 self.tabs.close_all();
                 self.forget_servo_data();
-                // Normalement déjà vide (effacé au démarrage et à la bascule
-                // précédente) : on s'en assure.
-                veloquin_webview::wipe_data(Duration::from_secs(2));
+                // La WebView part dans un dossier de données neuf, à elle :
+                // le ménage d'une WebView précédente, peut-être encore en
+                // cours, ne peut pas toucher ses fichiers.
                 match SystemWebView::new(
                     &self.window,
                     self.page_bounds(),
@@ -943,11 +943,11 @@ impl AppState {
                 if let Some(mut popup) = self.popup.borrow_mut().take() {
                     popup.hide();
                 }
-                // Lâcher la WebView ferme ses processus ; ses fichiers sont
-                // effacés dès qu'ils sont libérés.
+                // Lâcher la WebView ferme ses processus ; son dossier de
+                // données est effacé dès que ses fichiers sont libérés, dans
+                // un thread à part.
                 self.fallback.borrow_mut().take();
                 self.downloads.webview_closed(self.ui());
-                veloquin_webview::wipe_data_later();
                 // Le cache HTTP de Servo est vidé une seconde fois au retour :
                 // les chargements de l'ancienne page, coupés à la bascule, ont
                 // pu y laisser des réponses inachevées après le premier

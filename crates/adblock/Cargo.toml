@@ -16,7 +16,6 @@ log.workspace = true
 adblock = { version = "=0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 # Mise à jour des listes seulement, jamais pour la navigation (spec : réseau
 # de Servo pour les pages, reqwest pour les listes et les retéléchargements).
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking", "gzip"] }
-
-[dev-dependencies]
+# Écriture des listes par fichier temporaire au nom unique.
 tempfile = "3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking", "gzip"] }
