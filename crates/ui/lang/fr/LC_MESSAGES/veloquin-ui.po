@@ -91,6 +91,10 @@ msgid "{}: no Downloads folder found."
 msgstr "{} : dossier Téléchargements introuvable."
 
 msgctxt "VeloquinUi"
+msgid "{}: the page did not provide the file (too large, unreadable, or no file after 30 s)."
+msgstr "{} : la page n'a pas fourni le fichier (trop gros, illisible, ou aucun fichier après 30 s)."
+
+msgctxt "VeloquinUi"
 msgid "{}: the server returned an error."
 msgstr "{} : le serveur a renvoyé une erreur."
 

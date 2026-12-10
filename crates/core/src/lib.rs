@@ -6,7 +6,8 @@
 //!
 //! Résolution de la saisie (adresse ou recherche), favoris et recherche
 //! approximative, couche « moteur » commune à Servo et à la WebView de
-//! secours. Le `GhostWebView` arrive en P3.
+//! secours. La WebView fantôme vit dans crates/app (ghost.rs) : elle a
+//! besoin de Servo.
 
 pub mod address;
 pub mod bookmarks;

@@ -24,7 +24,9 @@ mod cache;
 mod compose;
 mod downloads;
 mod engine;
+mod ghost;
 mod keys;
+mod page_files;
 mod popup;
 mod tabs;
 
@@ -35,10 +37,10 @@ use std::time::{Duration, Instant};
 
 use euclid::Scale;
 use servo::{
-    CreateNewWebViewRequest, Cursor, EventLoopWaker, LoadStatus, OffscreenRenderingContext, Opts,
-    PermissionRequest, Preferences, RenderingContext, Servo, ServoBuilder, StorageType,
-    WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate,
-    WindowRenderingContext,
+    ConsoleLogLevel, CreateNewWebViewRequest, Cursor, EventLoopWaker, LoadStatus,
+    OffscreenRenderingContext, Opts, PermissionRequest, Preferences, RenderingContext, Servo,
+    ServoBuilder, StorageType, UserContentManager, UserScript, WebResourceLoad,
+    WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WindowRenderingContext,
 };
 use url::Url;
 use veloquin_core::{Bookmarks, Engine, EngineKind};
@@ -59,6 +61,8 @@ use crate::blocking::Blocking;
 use crate::compose::Compositor;
 use crate::downloads::Downloads;
 use crate::engine::ServoPage;
+use crate::ghost::{Ghost, GhostEnd, GhostHost};
+use crate::page_files::{PageFile, PageFiles};
 use crate::popup::SuggestionPopup;
 use crate::tabs::{OpenInPage, TabManager};
 
@@ -183,6 +187,12 @@ struct AppState {
     switch_requested: Cell<bool>,
     /// Téléchargements et fenêtre de fin.
     downloads: Downloads,
+    /// Liens `<a download>` et fichiers fabriqués par la page.
+    page_files: PageFiles,
+    /// Script de `page_files`, injecté au début de chaque page.
+    user_content: Rc<UserContentManager>,
+    /// WebView fantôme des pages de téléchargement.
+    ghost: Ghost,
     self_weak: RefCell<Weak<AppState>>,
 }
 
@@ -254,6 +264,15 @@ impl AppState {
         // lance la mise à jour des listes en arrière-plan.
         let blocking = Rc::new(Blocking::start(filters_waker, user_agent()));
 
+        // Script des liens `<a download>` et des fichiers `blob:`/`data:`,
+        // injecté au début de chaque page (page_files.rs).
+        let page_files = PageFiles::new();
+        let user_content = Rc::new(UserContentManager::new(&servo));
+        user_content.add_script(Rc::new(UserScript::new(
+            page_files.script().to_owned(),
+            None,
+        )));
+
         let bookmarks = load_bookmarks();
         let suggestions = Rc::new(VecModel::default());
         ui.ui.set_suggestions(ModelRc::from(suggestions.clone()));
@@ -294,6 +313,9 @@ impl AppState {
             popup: RefCell::new(None),
             switch_requested: Cell::new(false),
             downloads: Downloads::new(&user_agent(), move || downloads_waker.wake()),
+            page_files,
+            user_content,
+            ghost: Ghost::new(),
             self_weak: RefCell::new(Weak::new()),
         });
         *state.self_weak.borrow_mut() = Rc::downgrade(&state);
@@ -387,6 +409,7 @@ impl AppState {
             .url(url.clone())
             .hidpi_scale_factor(Scale::new(self.window.scale_factor() as f32))
             .delegate(self.clone())
+            .user_content_manager(self.user_content.clone())
             .build();
         self.tabs.set_page(webview.clone());
         self.show_url(&url);
@@ -866,8 +889,42 @@ impl AppState {
         let page = self.engine();
         self.blocking.poll(page.as_deref());
         self.handle_fallback_events();
-        if self.downloads.poll(self.ui()) {
+        let (changed, pages) = self.downloads.poll(self.ui());
+        if changed {
             self.window.request_redraw();
+        }
+        for page in pages {
+            self.open_ghost(page);
+        }
+        self.poll_ghost();
+    }
+
+    /// Ouvre une page de téléchargement dans la WebView fantôme.
+    fn open_ghost(&self, request: veloquin_download::Request) {
+        // En mode secours, Servo n'a plus les cookies de la page : la page
+        // de téléchargement ne mènerait à rien.
+        if self.fallback.borrow().is_some() {
+            self.downloads.ghost_timed_out(&request);
+            return;
+        }
+        let host: Weak<dyn GhostHost> = self.self_weak.borrow().clone();
+        self.ghost.open(
+            &self.servo,
+            &self.page_context,
+            &self.user_content,
+            host,
+            request,
+        );
+    }
+
+    /// Lâche le fantôme fini ou trop lent, ouvre la page suivante.
+    fn poll_ghost(&self) {
+        let (next, end) = self.ghost.poll();
+        if let Some(GhostEnd::TimedOut(request)) = end {
+            self.downloads.ghost_timed_out(&request);
+        }
+        if let Some(next) = next {
+            self.open_ghost(next);
         }
     }
 
@@ -885,7 +942,12 @@ impl AppState {
 
     /// Prochain réveil pour l'interface (curseur qui clignote, animation).
     fn next_wakeup(&self) -> Option<Instant> {
-        self.ui.next_wakeup().map(|delay| Instant::now() + delay)
+        let ui = self.ui.next_wakeup().map(|delay| Instant::now() + delay);
+        // Fin du délai de la WebView fantôme.
+        match (ui, self.ghost.deadline()) {
+            (Some(ui), Some(ghost)) => Some(ui.min(ghost)),
+            (ui, ghost) => ui.or(ghost),
+        }
     }
 }
 
@@ -921,6 +983,7 @@ impl AppState {
         self.fallback_events.borrow_mut().clear();
         match target {
             EngineKind::System => {
+                self.ghost.close();
                 self.tabs.close_all();
                 self.forget_servo_data();
                 // La WebView part dans un dossier de données neuf, à elle :
@@ -1202,6 +1265,16 @@ impl AppState {
     }
 }
 
+impl GhostHost for AppState {
+    fn ghost_found(&self, url: Url, referrer: Option<Url>) {
+        self.downloads.start_found(&self.servo, url, referrer);
+    }
+
+    fn ghost_should_block(&self, webview: &WebView, request: &servo::WebResourceRequest) -> bool {
+        self.blocking.should_block(webview, request)
+    }
+}
+
 impl OpenInPage for AppState {
     fn open_in_page(&self, url: Url) {
         self.tabs.popup_redirected();
@@ -1383,6 +1456,30 @@ impl WebViewDelegate for AppState {
         request.deny();
     }
 
+    /// Messages de la console. Ceux du script des liens `<a download>`
+    /// (préfixe secret) sont des fichiers demandés par la page.
+    fn show_console_message(&self, webview: WebView, _level: ConsoleLogLevel, message: String) {
+        if !self.is_current(&webview) && !self.ghost.is(&webview) {
+            return;
+        }
+        let Some(file) = self.page_files.handle(&message) else {
+            log::trace!("console de la page : {message}");
+            return;
+        };
+        match file {
+            PageFile::Link { url, name } => {
+                self.downloads
+                    .start_page_link(&self.servo, url, name, webview.url());
+            }
+            PageFile::Bytes {
+                name,
+                content_type,
+                bytes,
+            } => self.downloads.save_page_file(&name, &content_type, bytes),
+            PageFile::Failed { name } => self.downloads.report_no_file(name),
+        }
+    }
+
     /// Décision de ChatCarbo : un plantage du rendu recharge la page.
     fn notify_crashed(&self, webview: WebView, reason: String, _backtrace: Option<String>) {
         if !self.is_current(&webview) {
@@ -1462,6 +1559,7 @@ impl ApplicationHandler<WakerEvent> for App {
             state.popup.borrow_mut().take();
             state.fallback.borrow_mut().take();
             state.downloads.shutdown();
+            state.ghost.close();
             state.tabs.close_all();
             if state.window_context.make_current().is_ok() {
                 let gl = state.window_context.glow_gl_api();

@@ -35,6 +35,8 @@ sys-locale = "0.3"
 dirs = "6"
 # En-têtes des réponses interceptées (même version que Servo).
 http = "1"
+serde_json = "1"
+base64 = "0.22"
 # Fenêtre des suggestions en mode secours (copie logicielle de l'image Slint).
 softbuffer = "0.4.8"
 

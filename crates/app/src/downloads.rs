@@ -21,6 +21,12 @@
 //! formulaire (POST) ne peut pas être redemandé : message clair, pas
 //! d'essai.
 //!
+//! Si le serveur répond au retéléchargement par une page HTML (page « votre
+//! téléchargement va commencer »), elle est ouverte dans la WebView
+//! fantôme (ghost.rs), qui trouve le vrai fichier. Les liens `<a download>`
+//! et les fichiers fabriqués par la page (`blob:`, `data:`) arrivent par
+//! page_files.rs.
+//!
 //! En mode secours, WebView2 télécharge lui-même (voir crates/webview) ;
 //! seule la fenêtre de fin passe par ici.
 
@@ -117,14 +123,65 @@ impl Downloads {
     /// même vient de partir.
     pub fn start_link(&self, servo: &Servo, url: Url, referrer: Option<Url>) {
         if self.mark_started(&[&url]) {
-            self.start_from_servo(servo, url, referrer);
+            self.start_from_servo(servo, url, referrer, None, true);
         } else {
             log::info!("{url} vient déjà d'être téléchargé : pas de doublon");
         }
     }
 
+    /// Lien `<a download>` de la page : la page demande ce fichier tel
+    /// quel, sous le nom proposé. Pas de garde-fou contre les doublons :
+    /// c'est un clic voulu, pas une navigation qui boucle.
+    pub fn start_page_link(&self, servo: &Servo, url: Url, name: String, referrer: Option<Url>) {
+        log::info!("lien de téléchargement de la page : {url}");
+        let name = (!name.trim().is_empty()).then_some(name);
+        self.start_from_servo(servo, url, referrer, name, false);
+    }
+
+    /// Fichier trouvé par la WebView fantôme : enregistré tel quel.
+    pub fn start_found(&self, servo: &Servo, url: Url, referrer: Option<Url>) {
+        self.mark_started(&[&url]);
+        self.start_from_servo(servo, url, referrer, None, false);
+    }
+
+    /// Fichier fabriqué par la page (`blob:`, `data:`), reçu en entier.
+    pub fn save_page_file(&self, name: &str, content_type: &str, bytes: Vec<u8>) {
+        let content_type = (!content_type.is_empty()).then_some(content_type);
+        self.downloader.save_bytes(name, content_type, bytes);
+    }
+
+    /// Fichier de la page illisible ou trop gros, ou page de
+    /// téléchargement sans fichier : message d'échec.
+    pub fn report_no_file(&self, name: String) {
+        let name = if name.trim().is_empty() {
+            "download".to_owned()
+        } else {
+            veloquin_download::sanitize(&name)
+        };
+        self.downloader.report(Outcome::Failed {
+            name,
+            reason: Failure::NoFile,
+        });
+    }
+
+    /// La WebView fantôme n'a rien trouvé à temps.
+    pub fn ghost_timed_out(&self, request: &Request) {
+        let name = request
+            .name
+            .clone()
+            .unwrap_or_else(|| veloquin_download::file_name(None, &request.url, None));
+        self.report_no_file(name);
+    }
+
     /// Retélécharge `url` avec les cookies que Servo enverrait.
-    fn start_from_servo(&self, servo: &Servo, url: Url, referrer: Option<Url>) {
+    fn start_from_servo(
+        &self,
+        servo: &Servo,
+        url: Url,
+        referrer: Option<Url>,
+        name: Option<String>,
+        follow_pages: bool,
+    ) {
         let cookies = servo
             .site_data_manager()
             .cookies_for_url(url.clone(), CookieSource::HTTP)
@@ -136,6 +193,8 @@ impl Downloads {
             url,
             cookies,
             referrer: referrer.filter(|referrer| matches!(referrer.scheme(), "http" | "https")),
+            name,
+            follow_pages,
         });
     }
 
@@ -159,7 +218,7 @@ impl Downloads {
             return true;
         }
         if self.mark_started(&[&requested, &url]) {
-            self.start_from_servo(servo, url, referrer);
+            self.start_from_servo(servo, url, referrer, None, true);
             true
         } else {
             log::info!("{url} vient déjà d'être téléchargé : pas de doublon");
@@ -208,25 +267,31 @@ impl Downloads {
         ui.set_download_percent(percent);
     }
 
-    /// Relit les notices des fils de téléchargement. `true` si l'affichage
-    /// a changé.
-    pub fn poll(&self, ui: &VeloquinUi) -> bool {
+    /// Relit les notices des fils de téléchargement. Renvoie si
+    /// l'affichage a changé, et les pages de téléchargement à ouvrir dans
+    /// la WebView fantôme.
+    pub fn poll(&self, ui: &VeloquinUi) -> (bool, Vec<Request>) {
         let before = (ui.get_download_count(), ui.get_download_percent());
         self.update_cube(ui);
         let notices = self.downloader.take_notices();
         let changed =
             !notices.is_empty() || before != (ui.get_download_count(), ui.get_download_percent());
+        let mut pages = Vec::new();
         for notice in notices {
-            self.handle(ui, notice);
+            match notice {
+                Notice::Page(request) => pages.push(request),
+                notice => self.handle(ui, notice),
+            }
         }
-        changed
+        (changed, pages)
     }
 
     fn handle(&self, ui: &VeloquinUi, notice: Notice) {
         let busy = matches!(*self.shown.borrow(), Some(Shown::Ended(_)));
         match notice {
-            // Le départ se voit sur le cube de la rangée.
-            Notice::Started(_) => {}
+            // Le départ se voit sur le cube de la rangée ; les pages sont
+            // relevées par `poll`.
+            Notice::Started(_) | Notice::Page(_) => {}
             Notice::Ended(outcome) if busy => self.waiting.borrow_mut().push_back(outcome),
             Notice::Ended(outcome) => self.show(ui, outcome),
         }
@@ -285,6 +350,7 @@ fn reason_code(reason: &Failure) -> i32 {
         Failure::Form => 4,
         Failure::Http(_) => 5,
         Failure::NoFolder => 6,
+        Failure::NoFile => 7,
     }
 }
 
