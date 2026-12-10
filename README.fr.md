@@ -42,7 +42,7 @@ La plupart des navigateurs ne cessent de grossir : onglets, menus, synchronisati
 | Anti-pistage | EasyPrivacy, paramètres de pistage retirés des URL (`utm_*`, `fbclid`, `gclid`...), cookies tiers bloqués |
 | Recherche | DuckDuckGo |
 | Favoris | Étoile pour enregistrer, suggestions approximatives dès la première lettre, fichier binaire compact et versionné (postcard) |
-| Téléchargements | Retéléchargés en Rust avec [reqwest](https://github.com/seanmonstar/reqwest) et les cookies de la page, reprise automatique après une coupure réseau, petit cube de 4×4 carrés turquoise après l'icône « moteur » qui se remplit selon la progression, pop-up de fin dont le bouton OK ouvre le dossier, fichiers inachevés supprimés à la fermeture |
+| Téléchargements | Retéléchargés en Rust avec [reqwest](https://github.com/seanmonstar/reqwest) et les cookies de la page, reprise automatique après une coupure réseau, petit cube de 4×4 carrés turquoise après l'icône « moteur » qui se remplit selon la progression, pop-up de fin dont le bouton OK ouvre le dossier, fichiers inachevés supprimés à la fermeture. Les liens `download` et les fichiers fabriqués par la page (exports CSV, `blob:`) sont enregistrés, et une page « votre téléchargement va commencer » est suivie dans une WebView fantôme cachée |
 | Langues | Français et anglais, selon la langue du système |
 | Apparence | Thème clair, police du système (Segoe UI sous Windows), icônes [Lucide](https://lucide.dev) ; les pages gardent leurs propres couleurs |
 
@@ -66,7 +66,7 @@ Veloquin avance phase par phase, une pull request par phase, chacune testée sou
 | P1 | Onglet unique, interface Slint, barre unique, favoris | Terminée (0.1.0) |
 | P2 | Blocage des pubs et des pisteurs (EasyList, EasyPrivacy, nettoyage des liens, cookies tiers) | Terminée (0.2.0) |
 | P2b | Moteur de secours (WebView2 via wry), icône « moteur », nouvelle charte claire | Terminée (0.3.0) |
-| P3 | Téléchargements avec reprise automatique, indicateur en cube, pop-up de fin | En cours (0.4.0) |
+| P3 | Téléchargements avec reprise automatique, indicateur en cube, pop-up de fin ; liens `download`, fichiers fabriqués en JavaScript (`blob:`, `data:`), WebView fantôme pour les pages « votre téléchargement va commencer » | Terminée (0.5.0) |
 
 Viendront ensuite le reste de la v1.0 sous Windows, le portage Linux, puis Android.
 
@@ -98,7 +98,7 @@ La version de Servo et les API de Servo utilisées par Veloquin sont suivies dan
 ```text
 veloquin/
 ├── crates/
-│   ├── core/       # onglet unique, WebView fantôme, cycle de vie
+│   ├── core/       # onglet unique, cycle de vie
 │   ├── adblock/    # blocage des pubs et des pisteurs
 │   ├── download/   # téléchargements avec reprise automatique
 │   ├── ui/         # interface Slint, traductions

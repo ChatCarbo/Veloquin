@@ -23,6 +23,8 @@ enum Mode {
     CutOnce,
     /// Le lien ne marche qu'une fois (404 ensuite), et coupe en route.
     OneShot,
+    /// Page HTML « votre téléchargement va commencer ».
+    Html,
 }
 
 struct Server {
@@ -77,6 +79,18 @@ fn answer(stream: TcpStream, mode: Mode, number: u32, seen: &Mutex<Vec<String>>)
     if matches!(mode, Mode::OneShot) && number > 0 {
         let _ = stream
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
+    if matches!(mode, Mode::Html) {
+        let page = b"<html><script>location.href='/f.zip'</script></html>";
+        let _ = stream.write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                page.len()
+            )
+            .as_bytes(),
+        );
+        let _ = stream.write_all(page);
         return;
     }
     let from = range.unwrap_or(0);
@@ -135,10 +149,92 @@ fn wait_end(downloader: &Downloader, wakes: &mpsc::Receiver<()>) -> Outcome {
 
 fn request(url: &Url) -> Request {
     Request {
-        url: url.clone(),
         cookies: Some("session=abc".into()),
-        referrer: None,
+        ..Request::new(url.clone())
     }
+}
+
+#[test]
+fn page_html_rendue_a_l_application() {
+    let server = serve(Mode::Html);
+    let dir = temp_dir("page");
+    let (downloader, wakes) = downloader(&dir);
+    downloader.start(Request {
+        follow_pages: true,
+        ..request(&server.url)
+    });
+    let page = loop {
+        wakes
+            .recv_timeout(Duration::from_secs(30))
+            .expect("pas de réponse");
+        if let Some(Notice::Page(page)) = downloader
+            .take_notices()
+            .into_iter()
+            .find(|notice| matches!(notice, Notice::Page(_)))
+        {
+            break page;
+        }
+    };
+    assert_eq!(page.url, server.url);
+    // Une seule fois : la WebView fantôme enregistrera ce qu'elle trouve.
+    assert!(!page.follow_pages);
+    assert_eq!(dir.read_dir().unwrap().count(), 0, "page enregistrée");
+    for _ in 0..200 {
+        if downloader.active() == 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(downloader.active(), 0);
+    assert_eq!(downloader.progress(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn page_html_demandee_telle_quelle() {
+    // Lien `<a download="notes.html">` : la page est voulue comme fichier.
+    let server = serve(Mode::Html);
+    let dir = temp_dir("page-voulue");
+    let (downloader, wakes) = downloader(&dir);
+    downloader.start(Request {
+        name: Some("notes.html".into()),
+        ..request(&server.url)
+    });
+    let Outcome::Finished { name, path } = wait_end(&downloader, &wakes) else {
+        panic!("échec");
+    };
+    assert_eq!(name, "notes.html");
+    assert!(std::fs::read(&path).unwrap().starts_with(b"<html>"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fichier_fabrique_par_la_page() {
+    let dir = temp_dir("octets");
+    let (downloader, wakes) = downloader(&dir);
+    downloader.save_bytes("export:2026.csv", None, b"a;b\n1;2\n".to_vec());
+    let Outcome::Finished { name, path } = wait_end(&downloader, &wakes) else {
+        panic!("échec");
+    };
+    assert_eq!(name, "export_2026.csv");
+    assert_eq!(std::fs::read(&path).unwrap(), b"a;b\n1;2\n");
+    downloader.save_bytes("export:2026.csv", None, b"x".to_vec());
+    let Outcome::Finished { name, .. } = wait_end(&downloader, &wakes) else {
+        panic!("échec");
+    };
+    assert_eq!(name, "export_2026 (1).csv");
+    downloader.save_bytes("", Some("text/csv;charset=utf-8"), b"y".to_vec());
+    let Outcome::Finished { name, .. } = wait_end(&downloader, &wakes) else {
+        panic!("échec");
+    };
+    assert_eq!(name, "download.csv");
+    assert!(
+        !dir.read_dir()
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(PART_SUFFIX))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

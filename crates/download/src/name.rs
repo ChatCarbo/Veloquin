@@ -15,7 +15,7 @@ use url::Url;
 pub const PART_SUFFIX: &str = ".veloquin.part";
 
 /// Nom utilisé quand ni l'en-tête ni l'adresse n'en donnent un.
-const DEFAULT_NAME: &str = "download";
+pub(crate) const DEFAULT_NAME: &str = "download";
 
 /// Longueur maximale d'un nom, en caractères (Windows limite le chemin
 /// entier ; on garde de la marge pour le dossier et « (12) »).
@@ -120,6 +120,28 @@ pub fn file_name(disposition: Option<&str>, url: &Url, content_type: Option<&str
     name
 }
 
+/// Nom d'un fichier fabriqué par la page (`blob:`, `data:`) : nom proposé
+/// par l'attribut `download`, nettoyé, avec l'extension du type MIME s'il
+/// n'en a pas.
+pub(crate) fn page_file_name(proposed: &str, content_type: Option<&str>) -> String {
+    let mut name = sanitize(proposed);
+    if name.is_empty() {
+        name = DEFAULT_NAME.to_owned();
+    }
+    if !name.contains('.')
+        && let Some(extension) = content_type.and_then(extension_for)
+    {
+        name.push('.');
+        name.push_str(extension);
+    }
+    name
+}
+
+/// L'en-tête `Content-Disposition` donne-t-il un nom de fichier ?
+pub(crate) fn has_file_name(header: &str) -> bool {
+    disposition_name(header).is_some_and(|name| !sanitize(&name).is_empty())
+}
+
 /// Nom tiré de `Content-Disposition` : `filename*` (RFC 6266, UTF-8 encodé
 /// en pourcentage) l'emporte sur `filename`.
 fn disposition_name(header: &str) -> Option<String> {
@@ -199,6 +221,12 @@ fn extension_for(content_type: &str) -> Option<&'static str> {
         "application/json" => "json",
         "image/png" => "png",
         "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "text/html" => "html",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
         "audio/mpeg" => "mp3",
         "video/mp4" => "mp4",
         _ => return None,

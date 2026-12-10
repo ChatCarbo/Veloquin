@@ -1,4 +1,4 @@
-# Téléchargements (P3)
+# Téléchargements (P3, 0.4.0 à 0.5.0)
 
 Servo 0.8 n'a aucune API de téléchargement : il essaie d'afficher tout ce
 qu'il reçoit. Veloquin repère donc les fichiers lui-même, puis les
@@ -32,6 +32,69 @@ revenir en arrière.
 La requête est refaite avec les cookies du site
 (`SiteDataManager::cookies_for_url`) et le même User-Agent. Un fichier
 issu d'un formulaire (`POST`) n'est jamais redemandé : message clair.
+
+## Liens `download` et fichiers fabriqués par la page (`crates/app/src/page_files.rs`)
+
+Servo 0.8 ignore l'attribut `download` des liens : il navigue vers
+l'adresse et affiche le fichier (image, JSON, CSV en texte), ou une page
+vide pour une adresse `blob:`. Un script, `download_hook.js`, est injecté
+au début de chaque page (`UserContentManager`). Il attrape :
+
+- les clics sur un lien `<a download>` de la page (en dernier, si la page
+  n'a pas annulé le clic elle-même) ;
+- `a.click()` et `a.dispatchEvent(click)` sur un lien fabriqué en
+  JavaScript et jamais inséré dans la page (FileSaver.js, exports CSV) ;
+- `URL.createObjectURL` : le `Blob` est gardé pour pouvoir être lu même si
+  la page révoque l'adresse juste après le clic.
+
+Puis :
+
+- adresse http(s) : Veloquin la retélécharge (cookies du site, nom
+  proposé par l'attribut, sauf si le serveur en donne un) ;
+- adresse `blob:` ou `data:` : le contenu est lu dans la page et passé par
+  morceaux de 768 Kio en base64, puis écrit comme un téléchargement (même
+  réservation de nom, même fenêtre de fin). 100 Mio au plus : le fichier
+  transite en mémoire.
+
+Le canal est `console.log`, que Servo transmet à l'application
+(`show_console_message`). Chaque message commence par un préfixe tiré au
+hasard à chaque lancement, gardé dans la fermeture du script : la page ne
+peut ni le lire ni fabriquer un faux message. Les fonctions utilisées
+(`console.log`, `JSON.stringify`, `fetch`…) sont capturées avant que la
+page ne puisse les remplacer.
+
+Non couvert : une navigation vers une adresse `blob:` sans attribut
+`download` (`location = blobUrl`, `window.open(blobUrl)`), et les `blob:`
+créés dans un Worker. Ils restent pour la v1.1.
+
+## WebView fantôme (`crates/app/src/ghost.rs`)
+
+Quand le retéléchargement d'un lien vers un fichier reçoit une page HTML
+au lieu du fichier (page « votre téléchargement va commencer »,
+redirection en JavaScript ou `<meta refresh>`, cookies posés par un
+script), `veloquin-download` ne l'enregistre pas : il la rend à
+l'application, qui l'ouvre dans un `WebView` Servo caché.
+
+- La page s'y charge avec son JavaScript, hors de la vue de l'utilisateur ;
+  l'onglet ne bouge pas.
+- La première navigation vers un fichier (extension connue) est coupée
+  (204) et le fichier part dans `veloquin-download`, avec les cookies que
+  la page vient de poser. Sinon, la page interne « Unknown content type »
+  est reconnue en fin de chargement.
+- Ce que le fantôme trouve est enregistré tel quel (pas de second
+  fantôme).
+- Un seul fantôme à la fois, les suivants attendent. 30 s au plus, puis
+  destruction et message « la page n'a pas fourni le fichier ».
+- Pubs et pisteurs bloqués comme dans la page ; pas de fenêtre, pas de
+  permission.
+- Servo 0.8 n'a pas de `shutdown()` : le `WebView` est détruit quand sa
+  dernière poignée est lâchée, au tour de boucle suivant. Rien ne peut
+  bloquer l'interface.
+- Cookies : le magasin unique de Servo, en RAM. Rien sur le disque.
+- Écart à la spec : le fantôme n'est pas détruit quand l'utilisateur
+  change de page (il ne vit que 30 s et ne touche pas l'onglet).
+- Un lien `<a download>` vers une page HTML enregistre la page telle quelle
+  (la page l'a demandé), sans fantôme.
 
 ## Retéléchargement (`crates/download`)
 
@@ -103,5 +166,5 @@ par Chromium lui-même. Veloquin affiche la même fenêtre de fin.
 
 ## Reste à faire
 
-- WebView fantôme pour les téléchargements lancés en JavaScript.
-- Adresses `blob:` côté Servo (v1.1).
+- Navigation vers une adresse `blob:` sans attribut `download`, `blob:` de
+  Worker (v1.1).

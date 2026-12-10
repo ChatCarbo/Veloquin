@@ -221,7 +221,8 @@ export component VeloquinUi inherits Window {
     in property <int> notice-kind;
     // Nom du fichier, et cause de l'échec : 1 = le site refuse (lien à usage
     // unique ou expiré), 2 = réseau, 3 = disque, 4 = formulaire, 5 = erreur
-    // du serveur, 6 = pas de dossier Téléchargements.
+    // du serveur, 6 = pas de dossier Téléchargements, 7 = la page n'a pas
+    // fourni le fichier (WebView fantôme, fichier blob: trop gros).
     in property <string> notice-name;
     // Téléchargements en cours (0 = cube caché), nom du premier, et
     // avancement global en pourcentage (-1 = taille inconnue : les carrés
@@ -258,6 +259,7 @@ export component VeloquinUi inherits Window {
         : root.notice-reason == 3 ? @tr("{}: could not be saved (disk full or access denied).", root.notice-name)
         : root.notice-reason == 4 ? @tr("{}: this file comes from a form and cannot be downloaded again.", root.notice-name)
         : root.notice-reason == 6 ? @tr("{}: no Downloads folder found.", root.notice-name)
+        : root.notice-reason == 7 ? @tr("{}: the page did not provide the file (too large, unreadable, or no file after 30 s).", root.notice-name)
         : @tr("{}: the server returned an error.", root.notice-name);
     property <string> engine-label: root.fallback-engine ? @tr("System WebView") : "Servo";
 

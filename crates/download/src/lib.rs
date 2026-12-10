@@ -59,6 +59,28 @@ pub struct Request {
     /// En-tête `Cookie` du site, tel que Servo l'enverrait.
     pub cookies: Option<String>,
     pub referrer: Option<Url>,
+    /// Nom proposé par la page (attribut `download` d'un lien), utilisé
+    /// si le serveur n'en donne pas (`Content-Disposition`).
+    pub name: Option<String>,
+    /// Si la réponse est une page HTML au lieu d'un fichier (page « votre
+    /// téléchargement va commencer », redirection en JavaScript), ne pas
+    /// l'enregistrer : la rendre à l'application (`Notice::Page`), qui
+    /// l'ouvre dans la WebView fantôme. `false` quand la page a demandé
+    /// elle-même ce fichier tel quel (attribut `download`).
+    pub follow_pages: bool,
+}
+
+impl Request {
+    /// Requête simple : pas de cookies, pas de nom proposé.
+    pub fn new(url: Url) -> Self {
+        Self {
+            url,
+            cookies: None,
+            referrer: None,
+            name: None,
+            follow_pages: false,
+        }
+    }
 }
 
 /// Fin d'un téléchargement, pour la fenêtre de fin.
@@ -91,6 +113,10 @@ pub enum Failure {
     /// Le fichier est la réponse d'un formulaire (POST) : le redemander
     /// renverrait le formulaire, on ne le fait pas.
     Form,
+    /// La page de téléchargement n'a donné aucun fichier à temps (WebView
+    /// fantôme), ou le fichier fabriqué par la page est illisible ou trop
+    /// gros.
+    NoFile,
 }
 
 /// Un téléchargement qui démarre, pour un éventuel message discret.
@@ -122,6 +148,10 @@ struct Entry {
 pub enum Notice {
     Started(Started),
     Ended(Outcome),
+    /// Le serveur a répondu par une page HTML là où un fichier était
+    /// attendu (`Request::follow_pages`) : à ouvrir dans la WebView
+    /// fantôme, qui exécutera son JavaScript.
+    Page(Request),
 }
 
 struct Shared {
@@ -191,7 +221,7 @@ impl Downloader {
 
     /// Lance le téléchargement dans son propre fil.
     pub fn start(&self, request: Request) {
-        let guess = name::file_name(None, &request.url, None);
+        let guess = request_name(&request, None, None, &request.url);
         let (Some(client), Some(dir)) = (self.client.clone(), self.dir.clone()) else {
             self.push(Notice::Ended(Outcome::Failed {
                 name: guess,
@@ -218,7 +248,10 @@ impl Downloader {
             .spawn(move || {
                 let job = Job {
                     client,
-                    dir,
+                    store: Store {
+                        dir,
+                        shared: shared.clone(),
+                    },
                     shared: shared.clone(),
                     wake: wake.clone(),
                     request,
@@ -241,6 +274,43 @@ impl Downloader {
                 name: guess,
                 reason: Failure::Disk(error.to_string()),
             }));
+        }
+    }
+
+    /// Enregistre un fichier fabriqué par la page elle-même (adresse
+    /// `blob:` ou `data:`), déjà reçu en entier. L'écriture se fait dans un
+    /// fil, comme un téléchargement, avec la même réservation de nom.
+    pub fn save_bytes(&self, name: &str, content_type: Option<&str>, bytes: Vec<u8>) {
+        let name = name::page_file_name(name, content_type);
+        let Some(dir) = self.dir.clone() else {
+            self.push(Notice::Ended(Outcome::Failed {
+                name,
+                reason: Failure::NoFolder,
+            }));
+            return;
+        };
+        log::info!(
+            "fichier fabriqué par la page : {name} ({} octets)",
+            bytes.len()
+        );
+        let shared = self.shared.clone();
+        let wake = self.wake.clone();
+        shared.active.fetch_add(1, Ordering::SeqCst);
+        let spawned = thread::Builder::new()
+            .name("enregistrement".into())
+            .spawn(move || {
+                let store = Store {
+                    dir,
+                    shared: shared.clone(),
+                };
+                let outcome = store.save(&name, &bytes);
+                shared.active.fetch_sub(1, Ordering::SeqCst);
+                shared.notices.lock().unwrap().push(Notice::Ended(outcome));
+                wake();
+            });
+        if let Err(error) = spawned {
+            self.shared.active.fetch_sub(1, Ordering::SeqCst);
+            log::error!("fil d'enregistrement : {error}");
         }
     }
 
@@ -368,9 +438,53 @@ fn mark_of_the_web(path: &Path) {
     let _ = path;
 }
 
+/// Nom du fichier : `Content-Disposition`, sinon le nom proposé par la
+/// page, sinon l'adresse.
+fn request_name(
+    request: &Request,
+    disposition: Option<&str>,
+    content_type: Option<&str>,
+    url: &Url,
+) -> String {
+    let proposed = request
+        .name
+        .as_deref()
+        .map(sanitize)
+        .filter(|name| !name.is_empty());
+    match (
+        disposition.filter(|header| name::has_file_name(header)),
+        proposed,
+    ) {
+        (None, Some(proposed)) => proposed,
+        (disposition, _) => name::file_name(disposition, url, content_type),
+    }
+}
+
+/// La réponse est-elle une page HTML affichable (et pas une pièce jointe) ?
+fn is_html_page(content_type: Option<&str>, disposition: Option<&str>) -> bool {
+    let html = content_type.is_some_and(|value| {
+        let mime = value.split(';').next().unwrap_or("").trim();
+        mime.eq_ignore_ascii_case("text/html") || mime.eq_ignore_ascii_case("application/xhtml+xml")
+    });
+    let attachment = disposition.is_some_and(|value| {
+        value
+            .split(';')
+            .next()
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"))
+    });
+    html && !attachment
+}
+
+/// Le dossier Téléchargements et la liste des fichiers à nous : réservation
+/// des noms, fichiers `.veloquin.part`, renommage final.
+struct Store {
+    dir: PathBuf,
+    shared: Arc<Shared>,
+}
+
 struct Job {
     client: Client,
-    dir: PathBuf,
+    store: Store,
     shared: Arc<Shared>,
     wake: Arc<dyn Fn() + Send + Sync>,
     request: Request,
@@ -453,7 +567,7 @@ impl Job {
     }
 
     fn run(self) -> Option<Outcome> {
-        let guess = name::file_name(None, &self.request.url, None);
+        let guess = request_name(&self.request, None, None, &self.request.url);
         let fail = |name: String, reason| Some(Outcome::Failed { name, reason });
 
         // Première réponse : quelques essais si le réseau hoquette.
@@ -482,10 +596,32 @@ impl Job {
             return fail(guess, failure_for(status));
         }
 
-        let name = name::file_name(
-            header_text(&response, header::CONTENT_DISPOSITION).as_deref(),
+        let disposition = header_text(&response, header::CONTENT_DISPOSITION);
+        let content_type = header_text(&response, header::CONTENT_TYPE);
+        if self.request.follow_pages
+            && is_html_page(content_type.as_deref(), disposition.as_deref())
+        {
+            log::info!(
+                "{} : page HTML au lieu d'un fichier, ouverture dans la WebView fantôme",
+                self.request.url
+            );
+            let mut request = self.request.clone();
+            // Une seule fois : ce que la WebView fantôme trouvera ensuite
+            // est enregistré tel quel.
+            request.follow_pages = false;
+            self.shared
+                .notices
+                .lock()
+                .unwrap()
+                .push(Notice::Page(request));
+            (self.wake)();
+            return None;
+        }
+        let name = request_name(
+            &self.request,
+            disposition.as_deref(),
+            content_type.as_deref(),
             response.url(),
-            header_text(&response, header::CONTENT_TYPE).as_deref(),
         );
         self.shared
             .notices
@@ -501,7 +637,7 @@ impl Job {
             true,
         );
 
-        let (path, mut file) = match self.reserve(&name) {
+        let (path, mut file) = match self.store.reserve(&name) {
             Ok(reserved) => reserved,
             Err(error) => return fail(name, Failure::Disk(error.to_string())),
         };
@@ -509,47 +645,80 @@ impl Job {
         let outcome = self.receive(response, &mut file, &name);
         drop(file);
         if let Err(reason) = outcome {
-            self.discard(&part, &path);
+            self.store.discard(&part, &path);
             return reason.map(|reason| Outcome::Failed { name, reason });
         }
+        Some(self.store.finish(&part, &path, name))
+    }
+}
+
+impl Store {
+    /// Écrit un fichier déjà reçu en entier, avec la même réservation de
+    /// nom qu'un téléchargement.
+    fn save(&self, name: &str, bytes: &[u8]) -> Outcome {
+        let (path, mut file) = match self.reserve(name) {
+            Ok(reserved) => reserved,
+            Err(error) => {
+                return Outcome::Failed {
+                    name: name.to_owned(),
+                    reason: Failure::Disk(error.to_string()),
+                };
+            }
+        };
+        let part = name::part_path(&path);
+        let written = file.write_all(bytes).and_then(|()| file.flush());
+        drop(file);
+        if let Err(error) = written {
+            self.discard(&part, &path);
+            return Outcome::Failed {
+                name: name.to_owned(),
+                reason: Failure::Disk(error.to_string()),
+            };
+        }
+        self.finish(&part, &path, name.to_owned())
+    }
+
+    /// Le `.veloquin.part` complet prend la place du nom réservé.
+    fn finish(&self, part: &Path, path: &Path, name: String) -> Outcome {
+        let fail = |name: String, reason| Outcome::Failed { name, reason };
         // Le fichier vide réservé prend le contenu. S'il a été rempli
         // entre-temps (il n'est plus à nous), on réserve un autre nom :
         // jamais d'écrasement.
-        let final_path = if std::fs::metadata(&path).is_ok_and(|meta| meta.len() == 0) {
-            path.clone()
+        let final_path = if std::fs::metadata(path).is_ok_and(|meta| meta.len() == 0) {
+            path.to_path_buf()
         } else {
             match self.reserve_name(&name) {
                 Ok(other) => other,
                 Err(error) => {
-                    self.discard(&part, &path);
+                    self.discard(part, path);
                     return fail(name, Failure::Disk(error.to_string()));
                 }
             }
         };
-        let renamed = std::fs::rename(&part, &final_path);
+        let renamed = std::fs::rename(part, &final_path);
         if let Err(error) = renamed {
-            self.discard(&part, &path);
+            self.discard(part, path);
             release_placeholder(&final_path);
             self.shared.parts.lock().unwrap().remove(&final_path);
             return fail(name, Failure::Disk(error.to_string()));
         }
         {
             let mut parts = self.shared.parts.lock().unwrap();
-            parts.remove(&part);
+            parts.remove(part);
             parts.remove(&final_path);
         }
         if final_path != path {
-            self.discard(&part, &path);
+            self.discard(part, path);
         }
         log::info!("téléchargement terminé : {}", final_path.display());
         let shown = final_path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or(name);
-        Some(Outcome::Finished {
+        Outcome::Finished {
             name: shown,
             path: final_path,
-        })
+        }
     }
 
     /// Réserve un nom libre (fichier vide créé atomiquement) et crée son
@@ -615,7 +784,9 @@ impl Job {
         self.shared.parts.lock().unwrap().remove(part);
         self.release(path);
     }
+}
 
+impl Job {
     /// Reçoit le corps, en reprenant après chaque coupure. `Err(None)` =
     /// annulé à la fermeture (aucun message).
     fn receive(

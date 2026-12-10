@@ -42,7 +42,7 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 | Anti-tracking | EasyPrivacy, tracking parameters stripped from URLs (`utm_*`, `fbclid`, `gclid`...), third-party cookies blocked |
 | Search | DuckDuckGo |
 | Bookmarks | Star to save, fuzzy suggestions from the first letter, stored in a compact versioned binary file (postcard) |
-| Downloads | Fetched again in Rust with [reqwest](https://github.com/seanmonstar/reqwest) using the page's cookies, automatic resume after a network drop, a small 4×4 cube of turquoise squares next to the engine icon that fills up with progress, a popup when done whose OK button opens the folder, unfinished files deleted on close |
+| Downloads | Fetched again in Rust with [reqwest](https://github.com/seanmonstar/reqwest) using the page's cookies, automatic resume after a network drop, a small 4×4 cube of turquoise squares next to the engine icon that fills up with progress, a popup when done whose OK button opens the folder, unfinished files deleted on close. `download` links and files made by the page (CSV exports, `blob:`) are saved, and a "your download will start" page is followed in a hidden ghost WebView |
 | Languages | French and English, following the OS language |
 | Look | Light theme, the system font (Segoe UI on Windows), [Lucide](https://lucide.dev) icons; pages keep their own colors |
 
@@ -66,7 +66,7 @@ Veloquin is built phase by phase, one pull request per phase, each tested on Win
 | P1 | Single tab, Slint interface, the single bar, bookmarks | Done (0.1.0) |
 | P2 | Ad and tracker blocking (EasyList, EasyPrivacy, link cleaning, third-party cookies) | Done (0.2.0) |
 | P2b | Fallback engine (WebView2 through wry), engine icon, new light style guide | Done (0.3.0) |
-| P3 | Downloads with automatic resume, cube indicator, end popup | In progress (0.4.0) |
+| P3 | Downloads with automatic resume, cube indicator, end popup; `download` links, JavaScript-made files (`blob:`, `data:`), ghost WebView for "your download will start" pages | Done (0.5.0) |
 
 Then come the remaining v1.0 work on Windows, the Linux port, and Android.
 
@@ -98,13 +98,13 @@ The Servo version and the Servo APIs Veloquin relies on are tracked in [docs/ser
 ```text
 veloquin/
 ├── crates/
-│   ├── core/       # single tab, ghost WebView, lifecycle
+│   ├── core/       # single tab, lifecycle
 │   ├── adblock/    # ad and tracker blocking
 │   ├── download/   # downloads with automatic resume
 │   ├── ui/         # Slint interface, translations
 │   ├── platform/   # windowing and OS bindings
 │   ├── webview/    # fallback engine: system WebView (wry)
-│   └── app/        # main binary
+│   └── app/        # main binary, ghost WebView
 ├── filters/        # notes only: lists are downloaded at first launch
 ├── docs/           # build guide, Servo API and fallback engine notes
 └── Cargo.toml
