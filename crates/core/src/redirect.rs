@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Page de remplacement pour une adresse nettoyée de ses paramètres de
-//! pistage, commune aux deux moteurs (Servo et WebView du système).
+//! pistage, commune aux deux moteurs (Servo et WebView du système), et
+//! [`js_string`] : la seule fonction qui met une donnée venue d'ailleurs
+//! (adresse, filtres cosmétiques des listes) dans du code JavaScript.
 
 use url::Url;
 
@@ -13,15 +15,17 @@ use url::Url;
 /// L'adresse est écrite comme chaîne JSON, sans jamais pouvoir fermer la
 /// balise `<script>` : pas de concaténation de texte brut dans du code.
 pub fn redirect_page(cleaned: &Url) -> String {
-    let target = json_string(cleaned.as_str());
+    let target = js_string(cleaned.as_str());
     format!(
         "<!doctype html><meta name=\"referrer\" content=\"no-referrer\">\
          <script>location.replace({target})</script>"
     )
 }
 
-/// Chaîne JavaScript/JSON entre guillemets, sûre dans un `<script>` HTML.
-fn json_string(text: &str) -> String {
+/// Littéral de chaîne JSON (donc JavaScript) entre guillemets, sûr aussi
+/// dans un `<script>` HTML. Toute donnée venue de l'extérieur passe par ici
+/// avant d'entrer dans un script : jamais de concaténation de texte brut.
+pub fn js_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -59,7 +63,7 @@ mod tests {
     #[test]
     fn rien_ne_sort_de_la_chaine() {
         assert_eq!(
-            json_string("a\"b\\c</script><!--\n"),
+            js_string("a\"b\\c</script><!--\n"),
             "\"a\\\"b\\\\c\\u003c/script\\u003e\\u003c!--\\u000a\""
         );
         // Même une adresse tordue reste dans sa chaîne.
@@ -67,5 +71,27 @@ mod tests {
         let page = redirect_page(&url);
         assert_eq!(page.matches("</script>").count(), 1);
         assert!(page.ends_with(")</script>"));
+    }
+
+    #[test]
+    fn chaine_json_valide_et_fidele() {
+        let samples = [
+            "",
+            "simple",
+            "guillemets \" et ' apostrophes",
+            "barre \\ oblique",
+            "lignes\n\r\t\u{0}\u{1f}",
+            "séparateurs \u{2028} \u{2029}",
+            "</style></script><!-- -->",
+            "émoji 🦀 et accents",
+            "\"); alert(1); (\"",
+        ];
+        for text in samples {
+            let literal = js_string(text);
+            let back: String = serde_json::from_str(&literal).unwrap();
+            assert_eq!(back, text);
+            assert!(!literal.contains('<'));
+            assert!(!literal.contains('\n'));
+        }
     }
 }

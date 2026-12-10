@@ -42,16 +42,27 @@ issu d'un formulaire (`POST`) n'est jamais redemandé : message clair.
   UTF-8 ou Latin-1), sinon le dernier segment de l'adresse ; nettoyé pour
   Windows (caractères interdits, CON/NUL…, 150 caractères au plus) ;
   « nom (1).ext » si le nom est pris (« a (1).tar.gz »).
-- Écriture dans le dossier Téléchargements sous `nom.veloquin.part`,
-  renommé à la fin.
+- Le nom final est **réservé** dès le départ par un fichier vide créé avec
+  `create_new` (atomique, comme Firefox) : deux téléchargements n'ont jamais
+  le même nom, un fichier existant n'est jamais écrasé, et sans nom libre
+  (999 essais) le téléchargement échoue au lieu de reprendre un nom pris.
+- Écriture dans le dossier Téléchargements sous `nom.veloquin.part`, qui
+  prend la place du fichier vide à la fin. Si ce fichier a été rempli
+  entre-temps (plus à nous), un autre nom libre est réservé.
+- Sous Windows, le `.veloquin.part` reçoit la marque « venu d'Internet »
+  (flux `Zone.Identifier`, `ZoneId=3`, sans l'adresse d'origine), qu'il
+  garde une fois renommé : SmartScreen et Smart App Control la vérifient,
+  comme pour un fichier téléchargé par un autre navigateur.
 - Coupure réseau : nouvel essai après 1, 2, 4… 30 s, avec
   `Range: bytes=N-` et `If-Range` (ETag fort ou Last-Modified). Réponse
   `200` = le serveur repart du début, le fichier est vidé. Abandon après
   10 min de coupure continue.
 - Lien à usage unique ou expiré (401, 403, 404, 410) : échec sans nouvel
   essai.
-- Fermeture : les fils s'arrêtent et les `.veloquin.part` sont effacés.
-  Au démarrage, ceux qu'un plantage a laissés le sont aussi.
+- Fermeture : les fils s'arrêtent, les `.veloquin.part` sont effacés et
+  les noms réservés rendus (fichier vide effacé, jamais un fichier rempli).
+  Au démarrage, ceux qu'un plantage a laissés le sont aussi, et seulement
+  eux : un fichier final non vide n'est jamais touché.
 
 ## Fenêtre de fin (`crates/ui/ui/veloquin.slint`)
 
@@ -82,7 +93,13 @@ en a plusieurs). Un clic ouvre le dossier Téléchargements. Le cube disparaît
 
 WebView2 télécharge lui-même (cookies de session, formulaires, `blob:`),
 sans son panneau (`DownloadStarting`, `Handled`), dans le dossier
-Téléchargements sous un nom libre. Veloquin affiche la même fenêtre de fin.
+Téléchargements. WebView2 **écrase** le chemin qu'on lui donne s'il existe
+(documentation de `ResultFilePath`) : Veloquin réserve donc le nom avant,
+par un fichier vide créé avec `create_new` (`veloquin_webview::reserve_path`),
+et refuse le téléchargement sans nom libre. Un téléchargement qui échoue ou
+qui est annulé (bascule, fermeture) rend son nom : le fichier vide est
+effacé, jamais un fichier rempli. La marque « venu d'Internet » est posée
+par Chromium lui-même. Veloquin affiche la même fenêtre de fin.
 
 ## Reste à faire
 

@@ -36,8 +36,9 @@ use std::time::{Duration, Instant};
 use euclid::Scale;
 use servo::{
     CreateNewWebViewRequest, Cursor, EventLoopWaker, LoadStatus, OffscreenRenderingContext, Opts,
-    Preferences, RenderingContext, Servo, ServoBuilder, StorageType, WebResourceLoad,
-    WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WindowRenderingContext,
+    PermissionRequest, Preferences, RenderingContext, Servo, ServoBuilder, StorageType,
+    WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate,
+    WindowRenderingContext,
 };
 use url::Url;
 use veloquin_core::{Bookmarks, Engine, EngineKind};
@@ -168,8 +169,12 @@ struct AppState {
     last_page_gesture: Cell<Option<Instant>>,
     /// Moteur de secours, quand l'utilisateur l'a choisi. `None` = Servo.
     fallback: RefCell<Option<Rc<SystemWebView>>>,
-    /// Événements de la WebView de secours, traités au tour suivant.
-    fallback_events: Rc<RefCell<Vec<veloquin_webview::Event>>>,
+    /// Événements de la WebView de secours, traités au tour suivant, avec
+    /// la session de la WebView qui les a envoyés.
+    fallback_events: Rc<RefCell<Vec<(u64, veloquin_webview::Event)>>>,
+    /// Session de moteur en cours : change à chaque bascule. Un événement
+    /// d'une WebView déjà fermée (arrivé en retard) est ignoré.
+    engine_session: Cell<u64>,
     /// Réveille la boucle quand la WebView de secours a un événement.
     fallback_waker: Box<dyn EventLoopWaker>,
     /// Suggestions de la barre en mode secours (fenêtre à part).
@@ -284,6 +289,7 @@ impl AppState {
             last_page_gesture: Cell::new(None),
             fallback: RefCell::new(None),
             fallback_events: Rc::new(RefCell::new(Vec::new())),
+            engine_session: Cell::new(0),
             fallback_waker,
             popup: RefCell::new(None),
             switch_requested: Cell::new(false),
@@ -909,6 +915,9 @@ impl AppState {
         log::info!("bascule de moteur vers {} : {url}", target.name());
         self.leave_bar_and_focus(false);
         self.https_guess.borrow_mut().take();
+        // Nouvelle session : tout ce que l'ancien moteur enverrait encore
+        // (événements, résultats de scripts) est ignoré.
+        self.engine_session.set(self.engine_session.get() + 1);
         self.fallback_events.borrow_mut().clear();
         match target {
             EngineKind::System => {
@@ -997,13 +1006,14 @@ impl AppState {
         let blocking = self.blocking.clone();
         let queue = self.fallback_events.clone();
         let waker = self.fallback_waker.clone_box();
+        let session = self.engine_session.get();
         veloquin_webview::Hooks {
             should_block: Rc::new(move |url, page, kind| {
                 blocking.should_block_url(url, page, kind)
             }),
             clean_url: veloquin_adblock::clean_url,
             on_event: Rc::new(move |event| {
-                queue.borrow_mut().push(event);
+                queue.borrow_mut().push((session, event));
                 waker.wake();
             }),
         }
@@ -1019,7 +1029,12 @@ impl AppState {
             return;
         };
         use veloquin_webview::Event;
-        for event in events {
+        let session = self.engine_session.get();
+        for (from, event) in events {
+            if from != session {
+                log::debug!("événement d'une ancienne WebView ignoré : {event:?}");
+                continue;
+            }
             match event {
                 Event::UrlChanged(url) => self.show_url(&url),
                 Event::TitleChanged(title) => self.set_page_title(title),
@@ -1167,6 +1182,10 @@ impl AppState {
                 let (Some(state), Some(url)) = (weak.upgrade(), page.url()) else {
                     return;
                 };
+                // Résultat arrivé après un changement de page ou de moteur.
+                if !state.is_current(&page) {
+                    return;
+                }
                 log::info!("Servo n'affiche pas {url} ({mime}) : téléchargement");
                 let started = state
                     .downloads
@@ -1191,17 +1210,36 @@ impl OpenInPage for AppState {
     }
 }
 
+impl AppState {
+    /// `webview` est-il la page affichée ? Les notifications d'une page
+    /// lâchée (bascule de moteur, nouvelle page) peuvent arriver en retard :
+    /// elles ne doivent pas toucher la rangée ni la page en cours.
+    fn is_current(&self, webview: &WebView) -> bool {
+        let current = self.tabs.page().as_ref() == Some(webview);
+        if !current {
+            log::debug!("notification d'une page déjà fermée ignorée");
+        }
+        current
+    }
+}
+
 impl WebViewDelegate for AppState {
     fn notify_new_frame_ready(&self, _: WebView) {
         self.page_dirty.set(true);
         self.window.request_redraw();
     }
 
-    fn notify_url_changed(&self, _: WebView, url: Url) {
+    fn notify_url_changed(&self, webview: WebView, url: Url) {
+        if !self.is_current(&webview) {
+            return;
+        }
         self.show_url(&url);
     }
 
     fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
+        if !self.is_current(&webview) {
+            return;
+        }
         match status {
             LoadStatus::Started => self.blocking.page_started(),
             LoadStatus::HeadParsed => {
@@ -1221,18 +1259,27 @@ impl WebViewDelegate for AppState {
     }
 
     fn notify_history_changed(&self, webview: WebView, _entries: Vec<Url>, _current: usize) {
+        if !self.is_current(&webview) {
+            return;
+        }
         self.ui().set_can_go_back(webview.can_go_back());
         self.ui().set_can_go_forward(webview.can_go_forward());
         self.window.request_redraw();
     }
 
-    fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
+    fn notify_page_title_changed(&self, webview: WebView, title: Option<String>) {
+        if !self.is_current(&webview) {
+            return;
+        }
         let title = title.unwrap_or_default();
         self.maybe_fall_back_to_http(title.trim());
         self.set_page_title(title);
     }
 
-    fn notify_cursor_changed(&self, _: WebView, cursor: Cursor) {
+    fn notify_cursor_changed(&self, webview: WebView, cursor: Cursor) {
+        if !self.is_current(&webview) {
+            return;
+        }
         if self.pointer_on_ui.get() || self.resize_edge.get().is_some() {
             return;
         }
@@ -1246,7 +1293,10 @@ impl WebViewDelegate for AppState {
     }
 
     /// Onglet unique : `window.open()` et `target="_blank"` s'ouvrent ici.
-    fn request_create_new(&self, _parent: WebView, request: CreateNewWebViewRequest) {
+    fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
+        if !self.is_current(&parent) {
+            return;
+        }
         // Décision de ChatCarbo : une ouverture qui ne suit pas un clic ou une
         // touche de l'utilisateur dans la page est ignorée (pop-up de pub).
         // Servo 0.8 ne transmet pas l'« activation utilisateur » : on la
@@ -1324,8 +1374,20 @@ impl WebViewDelegate for AppState {
         // Sinon, la requête lâchée part normalement.
     }
 
+    /// Permissions sensibles (position, notifications, caméra, micro…) :
+    /// toujours refusées avec Servo, qui n'a pas de question à poser à
+    /// l'utilisateur. Refus explicite, sans dépendre du choix par défaut de
+    /// Servo (qui refuse aussi aujourd'hui).
+    fn request_permission(&self, _: WebView, request: PermissionRequest) {
+        log::info!("permission {:?} refusée", request.feature());
+        request.deny();
+    }
+
     /// Décision de ChatCarbo : un plantage du rendu recharge la page.
     fn notify_crashed(&self, webview: WebView, reason: String, _backtrace: Option<String>) {
+        if !self.is_current(&webview) {
+            return;
+        }
         log::error!("Le rendu a planté ({reason}), rechargement de la page.");
         webview.reload();
     }

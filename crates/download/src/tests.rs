@@ -218,3 +218,78 @@ fn restes_effaces_au_demarrage() {
     assert_eq!(names, vec!["garde.zip.part".to_owned()]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn restes_a_nous_seulement() {
+    let dir = temp_dir("restes-noms");
+    // Plantage pendant un téléchargement : le `.part` et le nom réservé
+    // (vide) sont effacés ; un fichier final rempli ne l'est jamais.
+    std::fs::write(dir.join("a.zip.veloquin.part"), b"x").unwrap();
+    std::fs::write(dir.join("a.zip"), b"").unwrap();
+    std::fs::write(dir.join("b.zip.veloquin.part"), b"x").unwrap();
+    std::fs::write(dir.join("b.zip"), b"contenu").unwrap();
+    std::fs::write(dir.join("vide.txt"), b"").unwrap();
+    let (_downloader, _wakes) = downloader(&dir);
+    let mut names: Vec<_> = dir
+        .read_dir()
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["b.zip".to_owned(), "vide.txt".to_owned()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fermeture_en_plein_telechargement() {
+    let server = serve(Mode::CutOnce);
+    let dir = temp_dir("fermeture");
+    std::fs::write(dir.join("autre.txt"), b"a moi").unwrap();
+    let (downloader, _wakes) = downloader(&dir);
+    downloader.start(request(&server.url));
+    // Attend que le fichier en cours existe (coupure à mi-fichier, puis
+    // une pause avant la reprise).
+    let part = dir.join("archive.tar.gz.veloquin.part");
+    for _ in 0..200 {
+        if part.exists() && downloader.progress().is_some_and(|p| p.received > 0) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(part.exists());
+    assert!(dir.join("archive.tar.gz").exists(), "nom non réservé");
+    downloader.shutdown(Duration::from_secs(5));
+    let names: Vec<_> = dir
+        .read_dir()
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["autre.txt".to_owned()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nom_rempli_pendant_le_telechargement() {
+    let server = serve(Mode::CutOnce);
+    let dir = temp_dir("rempli");
+    let (downloader, wakes) = downloader(&dir);
+    downloader.start(request(&server.url));
+    let reserved = dir.join("archive.tar.gz");
+    for _ in 0..200 {
+        if reserved.exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Quelqu'un d'autre écrit à ce nom pendant la coupure : jamais écrasé.
+    std::fs::write(&reserved, b"autre").unwrap();
+    let Outcome::Finished { name, path } = wait_end(&downloader, &wakes) else {
+        panic!("échec");
+    };
+    assert_eq!(name, "archive (1).tar.gz");
+    assert_eq!(std::fs::read(&path).unwrap(), body());
+    assert_eq!(std::fs::read(&reserved).unwrap(), b"autre");
+    let _ = std::fs::remove_dir_all(&dir);
+}

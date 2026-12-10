@@ -93,6 +93,25 @@ Décisions de ChatCarbo (décembre 2026) :
   rares redirections 307/308 d'un POST porteur de paramètres de pistage
   perdraient leur contenu.
 - User-Agent : celui de WebView2, sans imitation (règle de la spec).
+- Permissions (`PermissionRequested`) : refusées par défaut, sans question
+  (position, notifications, presse-papiers, capteurs, MIDI, polices
+  installées, gestion des fenêtres, téléchargements multiples, et tout type
+  inconnu). Seules la caméra, le micro et l'accès à un fichier choisi gardent
+  la question de WebView2, à chaque fois (rien n'est retenu :
+  `SavesInProfile` à faux, profil InPrivate). Avec Servo, toute demande est
+  refusée (`request_permission`).
+
+## Événements en retard
+
+Chaque bascule de moteur ouvre une nouvelle **session** (numéro qui
+augmente). Les événements de la WebView sont mis en file avec le numéro de
+la session qui les a envoyés, et ceux d'une WebView déjà fermée sont
+ignorés. Côté Servo, les notifications d'une page qui n'est plus la page
+affichée sont ignorées (`AppState::is_current`). Les résultats de scripts
+(filtres cosmétiques) portent le numéro de la page pour laquelle ils ont été
+faits, et ne sont jamais injectés dans une autre. `run_script` appelle
+toujours son rappel une fois : avec le résultat, ou avec `None` si WebView2
+refuse le script d'emblée.
 
 ## Onglet unique et nouvelles fenêtres
 

@@ -10109,8 +10109,9 @@ dependencies = [
 
 [[package]]
 name = "veloquin"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
+ "content-security-policy",
  "dirs 6.0.0",
  "euclid",
  "glow",
@@ -10133,7 +10134,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-adblock"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "adblock",
  "log",
@@ -10145,16 +10146,17 @@ dependencies = [
 
 [[package]]
 name = "veloquin-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "postcard",
  "serde",
+ "serde_json",
  "url",
 ]
 
 [[package]]
 name = "veloquin-download"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "dirs 6.0.0",
  "log",
@@ -10166,7 +10168,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-platform"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "log",
  "servo",
@@ -10176,7 +10178,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-ui"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -10186,7 +10188,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-webview"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "dirs 6.0.0",
  "log",
