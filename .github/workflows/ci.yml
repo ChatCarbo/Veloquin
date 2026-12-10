@@ -79,6 +79,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force C:\t\dist | Out-Null
           Copy-Item C:\t\release\veloquin.exe, LICENSE, LICENSE-GPLv3.txt, crates\ui\icons\LICENSE-lucide.txt C:\t\dist
+          # Test « aucune trace sur disque » (docs/privacy.md), à lancer à la main.
+          New-Item -ItemType Directory -Force C:\t\dist\tools | Out-Null
+          Copy-Item tools\check-disk-writes.ps1, tools\disk-test.html C:\t\dist\tools
       - name: Binaire
         uses: actions/upload-artifact@v4
         with:

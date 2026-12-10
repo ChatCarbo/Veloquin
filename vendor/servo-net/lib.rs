@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 #![deny(unsafe_code)]
+// Veloquin : crate compilée depuis un chemin, donc sans le plafond d'avertissements
+// des crates de crates.io. Ceux-ci viennent de Servo (fonction devtools coupée).
+#![cfg_attr(not(feature = "devtools"), allow(unused_variables, dead_code))]
 
 pub mod async_runtime;
 pub mod connector;
@@ -25,6 +28,7 @@ pub mod resource_thread;
 pub mod subresource_integrity;
 #[cfg(feature = "test-util")]
 pub mod test_util;
+pub mod veloquin;
 mod websocket_loader;
 
 /// An implementation of the [Fetch specification](https://fetch.spec.whatwg.org/)

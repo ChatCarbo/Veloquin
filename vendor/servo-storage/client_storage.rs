@@ -672,6 +672,22 @@ pub trait ClientStorageThreadFactory {
 impl ClientStorageThreadFactory for ClientStorageThreadHandle {
     fn new(config_dir: Option<PathBuf>, temporary_storage: bool) -> ClientStorageThreadHandle {
         let (generic_sender, generic_receiver) = generic_channel::channel().unwrap();
+        // Veloquin : sans dossier de profil, registre en mémoire seulement.
+        // Servo créait ici un dossier temporaire (supprimé aussitôt, mais
+        // parfois après que SQLite y avait ouvert sa base, ce qui le laisse
+        // dans %TEMP% sous Windows).
+        if config_dir.is_none() {
+            let sender_clone = generic_sender.clone();
+            thread::Builder::new()
+                .name("ClientStorageThread".to_owned())
+                .spawn(move || {
+                    let engine = SqliteEngine::memory()
+                        .expect("ClientStorage: in-memory SQLite engine");
+                    ClientStorageThread::new(sender_clone, generic_receiver, engine).start();
+                })
+                .expect("Thread spawning failed");
+            return ClientStorageThreadHandle::new(generic_sender);
+        }
         let mut temp_dir: Option<tempfile::TempDir> = None;
         let base_dir = config_dir
             .unwrap_or_else(|| {

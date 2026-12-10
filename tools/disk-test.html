@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- Page de test du contrôle « aucune trace sur disque » (tools/check-disk-writes.*).
+     Elle sollicite tout ce qu'une page peut vouloir garder : cookies,
+     localStorage, sessionStorage, IndexedDB, CacheStorage, service worker.
+     Le titre de la page résume ce qui a marché. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Veloquin : test disque</title>
+</head>
+<body>
+<h1>Veloquin : test disque</h1>
+<pre id="log"></pre>
+<script>
+const results = [];
+function note(name, ok) {
+  results.push(name + "=" + ok);
+  document.getElementById("log").textContent = results.join("\n");
+  document.title = "disque " + results.join(" ");
+}
+try { document.cookie = "veloquin_test=1; max-age=31536000"; note("cookie", document.cookie.includes("veloquin_test")); } catch (e) { note("cookie", "err"); }
+try { localStorage.setItem("veloquin_test", "x".repeat(100000)); note("localStorage", true); } catch (e) { note("localStorage", "err"); }
+try { sessionStorage.setItem("veloquin_test", "1"); note("sessionStorage", true); } catch (e) { note("sessionStorage", "err"); }
+if (typeof indexedDB === "undefined") {
+  note("indexedDB", "absent");
+} else {
+  try {
+    const open = indexedDB.open("veloquin_test", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("s");
+    open.onsuccess = () => note("indexedDB", true);
+    open.onerror = () => note("indexedDB", "err");
+  } catch (e) { note("indexedDB", "err"); }
+}
+if (typeof caches === "undefined") {
+  note("caches", "absent");
+} else {
+  caches.open("veloquin_test")
+    .then(cache => cache.put("/veloquin_test", new Response("x")))
+    .then(() => note("caches", true), () => note("caches", "err"));
+}
+note("serviceWorker", "serviceWorker" in navigator ? "present" : "absent");
+</script>
+</body>
+</html>

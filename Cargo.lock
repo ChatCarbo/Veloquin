@@ -7789,8 +7789,6 @@ dependencies = [
 [[package]]
 name = "servo-net"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e274e25650db0dacd2a290d13f51effd12735c17d5448403c2c77fea530e034d"
 dependencies = [
  "async-compression",
  "async-recursion",
@@ -8247,8 +8245,6 @@ dependencies = [
 [[package]]
 name = "servo-storage"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "346be02eac3b3be12d17a806b56076f2cb706adbe2aa1b3331964a77ec3a5856"
 dependencies = [
  "libc",
  "log",
@@ -10109,7 +10105,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "content-security-policy",
@@ -10121,6 +10117,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "servo",
+ "servo-net",
  "softbuffer",
  "sys-locale",
  "url",
@@ -10136,7 +10133,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-adblock"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "adblock",
  "log",
@@ -10148,7 +10145,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "postcard",
  "serde",
@@ -10158,7 +10155,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-download"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dirs 6.0.0",
  "log",
@@ -10170,7 +10167,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-platform"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "log",
  "servo",
@@ -10180,7 +10177,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-ui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -10190,7 +10187,7 @@ dependencies = [
 
 [[package]]
 name = "veloquin-webview"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dirs 6.0.0",
  "log",

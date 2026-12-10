@@ -206,6 +206,21 @@ pub trait CacheStorageThreadFactory {
 impl CacheStorageThreadFactory for CacheStorageThreadHandle {
     fn new(config_dir: Option<PathBuf>, temporary_storage: bool) -> CacheStorageThreadHandle {
         let (generic_sender, generic_receiver) = generic_channel::channel().unwrap();
+        // Veloquin : sans dossier de profil, aucun dossier temporaire (le
+        // moteur de CacheStorage vit déjà en mémoire).
+        if config_dir.is_none() {
+            let sender_clone = generic_sender.clone();
+            thread::Builder::new()
+                .name("CacheStorageThread".to_owned())
+                .spawn(move || {
+                    let engine = MemCacheStorageEngine {
+                        name_to_cache_map: Default::default(),
+                    };
+                    CacheStorageThread::new(sender_clone, generic_receiver, engine).start();
+                })
+                .expect("Thread spawning failed");
+            return CacheStorageThreadHandle::new(generic_sender);
+        }
         let mut temp_dir: Option<tempfile::TempDir> = None;
         let base_dir = config_dir
             .unwrap_or_else(|| {

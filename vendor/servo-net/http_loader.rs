@@ -337,6 +337,10 @@ pub fn determine_requests_referrer(
     referrer_source: ServoUrl,
     current_url: ServoUrl,
 ) -> Option<ServoUrl> {
+    // Veloquin : le Referer ne quitte jamais l'origine de la page.
+    if !crate::veloquin::referrer_allowed(&referrer_source, &current_url) {
+        return None;
+    }
     match referrer_policy {
         ReferrerPolicy::EmptyString | ReferrerPolicy::NoReferrer => None,
         ReferrerPolicy::Origin => strip_url_for_use_as_referrer(referrer_source, true),
@@ -1233,7 +1237,8 @@ pub async fn http_redirect_fetch(
         Some(Ok(url)) if !matches!(url.scheme(), "http" | "https") => {
             return Response::network_error(NetworkError::UnsupportedScheme);
         },
-        Some(Ok(url)) => url,
+        // Veloquin : paramètres de pistage retirés de l'adresse de redirection.
+        Some(Ok(url)) => crate::veloquin::filter_redirect(url),
     };
 
     // Step 1 of https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-fetchstart
@@ -1414,6 +1419,11 @@ async fn http_network_or_cache_fetch(
         _ => false,
     };
 
+    // Veloquin : cookies tiers bloqués. Une requête vers un autre site que la
+    // page part sans cookies ni identifiants, et ses Set-Cookie sont ignorés.
+    let third_party = crate::veloquin::is_third_party(http_request);
+    let include_credentials = include_credentials && !third_party;
+
     // Step 8.4: If Cross-Origin-Embedder-Policy allows credentials with request returns false, then
     // set includeCredentials to false.
     // TODO(#33616): Requires request's client object
@@ -1493,9 +1503,17 @@ async fn http_network_or_cache_fetch(
     match http_request.referrer {
         Referrer::ReferrerUrl(ref http_request_referrer) |
         Referrer::Client(ref http_request_referrer) => {
+            // Veloquin : après une redirection vers une autre origine, le
+            // Referer calculé pour la première adresse n'est plus envoyé.
+            if !crate::veloquin::referrer_allowed(
+                http_request_referrer,
+                &http_request.current_url(),
+            ) {
+                http_request.headers.remove(header::REFERER);
+            }
             // Step 8.11.1: Let referrerValue be httpRequest’s referrer, serialized and isomorphic
             // encoded.
-            if let Ok(referer) = http_request_referrer.as_str().parse::<Referer>() {
+            else if let Ok(referer) = http_request_referrer.as_str().parse::<Referer>() {
                 // Step 8.11.2: Append (`Referer`, referrerValue) to httpRequest’s header list.
                 http_request.headers.typed_insert(referer);
             } else {

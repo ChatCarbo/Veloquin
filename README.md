@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>Status: in development (version 0.3.0). Windows test builds are available, not ready for daily use yet.</strong>
+  <strong>Status: in development (version 0.6.0). Windows test builds are available, not ready for daily use yet.</strong>
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 ## Principles
 
 - **Single tab.** One page at a time. Links that try to open a new window load in the same view.
-- **No trace kept after closing.** History, cookies and forms live in RAM only. To save memory, the HTTP cache goes to disk while Veloquin runs, then is wiped on close (and again at startup after a crash). The only things kept are your bookmarks, in a small local file, and your finished downloads.
+- **No trace kept after closing.** History, cookies, site storage and forms live in RAM only. To save memory, the HTTP cache goes to disk while Veloquin runs, then is wiped on close (and again at startup after a crash). The only things kept are your bookmarks, in a small local file, and your finished downloads.
 - **Native blocking.** Ads and trackers are blocked in the network pipeline with EasyList and EasyPrivacy, through Brave's [`adblock`](https://github.com/brave/adblock-rust) crate. No extensions needed.
 - **One bar.** A single bar handles addresses, DuckDuckGo search and bookmarks. Type one letter and your bookmarks appear, brighter the better they match.
 - **Ultra minimal UI.** A rounded, light window with a single row: the logo (its version number in a tooltip), the Back, Forward and Reload arrows, a wide bar with a magnifier and a star to save the page, a small engine icon, then minimize, maximize and close. No zoom buttons: Ctrl + mouse wheel, Ctrl+= and Ctrl+−, with the percentage shown in the bar only when it isn't 100 %. A line of small turquoise squares runs along the bottom of the row while a page loads. Nothing else.
@@ -39,7 +39,7 @@ Most browsers keep growing: tabs, menus, sync, extensions, history. Veloquin goe
 | Engine | [Servo](https://servo.org) on every platform, through its embedding API, by default at every launch |
 | Fallback engine | The system WebView (WebView2 on Windows, through [wry](https://github.com/tauri-apps/wry)) for sites that don't work with Servo yet. Only when you click the engine icon (its tooltip names the active engine); switching wipes everything but the page address, bookmarks are kept. Private mode, ad blocking and link cleaning still apply |
 | Ad blocking | EasyList, in the network pipeline plus hiding of empty ad slots, silent, no counter or menu |
-| Anti-tracking | EasyPrivacy, tracking parameters stripped from URLs (`utm_*`, `fbclid`, `gclid`...), third-party cookies blocked |
+| Anti-tracking | EasyPrivacy, tracking parameters stripped from links and HTTP redirects (`utm_*`, `fbclid`, `gclid`...), third-party cookies blocked, Referer never sent to another site, Accept-Language limited to the interface language |
 | Search | DuckDuckGo |
 | Bookmarks | Star to save, fuzzy suggestions from the first letter, stored in a compact versioned binary file (postcard) |
 | Downloads | Fetched again in Rust with [reqwest](https://github.com/seanmonstar/reqwest) using the page's cookies, automatic resume after a network drop, a small 4×4 cube of turquoise squares next to the engine icon that fills up with progress, a popup when done whose OK button opens the folder, unfinished files deleted on close. `download` links and files made by the page (CSV exports, `blob:`) are saved, and a "your download will start" page is followed in a hidden ghost WebView |
@@ -64,9 +64,10 @@ Veloquin is built phase by phase, one pull request per phase, each tested on Win
 | :--- | :--- | :--- |
 | P0 | Foundations: Servo embedded in a Windows window | Done (0.0.1) |
 | P1 | Single tab, Slint interface, the single bar, bookmarks | Done (0.1.0) |
-| P2 | Ad and tracker blocking (EasyList, EasyPrivacy, link cleaning, third-party cookies) | Done (0.2.0) |
+| P2 | Ad and tracker blocking (EasyList, EasyPrivacy, link cleaning) | Done (0.2.0) |
 | P2b | Fallback engine (WebView2 through wry), engine icon, new light style guide | Done (0.3.0) |
 | P3 | Downloads with automatic resume, cube indicator, end popup; `download` links, JavaScript-made files (`blob:`, `data:`), ghost WebView for "your download will start" pages | Done (0.5.0) |
+| P5 | Privacy: third-party cookies blocked, Referer kept within the page's origin, redirects cleaned, no temporary folder left by Servo, a script that checks nothing stays on disk | In testing (0.6.0) |
 
 Then come the remaining v1.0 work on Windows, the Linux port, and Android.
 
@@ -91,7 +92,7 @@ cargo build --release
 
 The first build compiles Servo and takes a long time. Each pull request also builds a Windows binary on GitHub Actions, available in the run's artifacts.
 
-The Servo version and the Servo APIs Veloquin relies on are tracked in [docs/servo-api.md](docs/servo-api.md), and the fallback engine is described (in French) in [docs/webview.md](docs/webview.md).
+The Servo version and the Servo APIs Veloquin relies on are tracked in [docs/servo-api.md](docs/servo-api.md), the fallback engine is described (in French) in [docs/webview.md](docs/webview.md), and privacy (what stays in RAM, what is sent, how to check nothing stays on disk) in [docs/privacy.md](docs/privacy.md).
 
 ## Project layout
 
@@ -105,6 +106,8 @@ veloquin/
 │   ├── platform/   # windowing and OS bindings
 │   ├── webview/    # fallback engine: system WebView (wry)
 │   └── app/        # main binary, ghost WebView
+├── vendor/         # two Servo crates with privacy changes (see vendor/README.md)
+├── tools/          # "no trace on disk" check scripts
 ├── filters/        # notes only: lists are downloaded at first launch
 ├── docs/           # build guide, Servo API and fallback engine notes
 └── Cargo.toml
