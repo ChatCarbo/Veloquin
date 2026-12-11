@@ -44,7 +44,7 @@ embarqués), `clipboard`, `js_jit`. Désactivées volontairement : `devtools`
 | :--- | :--- | :--- |
 | Bloquer pubs et pisteurs | `WebViewDelegate::load_web_resource(webview, WebResourceLoad)`, puis `load.intercept(WebResourceResponse::new(url)).cancel()` | Existe. Appelé pour **chaque** requête, avant tout accès réseau (`servo-net`, `main_fetch`, y compris après chaque redirection). La requête expose URL, méthode, en-têtes, `destination`, référent, `is_for_main_frame` (vrai seulement pour le document de l'onglet, faux pour un `<iframe>`), `is_redirect`. Une requête annulée échoue comme une erreur réseau. Lâcher la `WebResourceLoad` sans rien faire laisse partir la requête. Piège : le type `Destination` n'est pas réexporté par `servo` ; il vient de la crate `content-security-policy`, que Veloquin importe à la même version que Servo (`=0.9.0`) pour le traduire en type EasyList par un `match` exhaustif (`crates/app/src/blocking.rs`). À chaque montée de Servo, aligner cette version : sinon la compilation échoue (voulu). |
 | Coût du blocage | Crate `adblock` 0.13.6 de Brave, EasyList + EasyPrivacy | Mesuré sous Linux (6 décembre 2026, `cargo run --release -p veloquin-adblock --example mesure`) : compilation des deux listes en 0,16 s, moteur enregistré de 6 Mo relu en 8 ms, **4,5 µs par requête**. Négligeable devant le réseau. |
-| Nettoyer les paramètres de pistage des liens | `load_web_resource` sur le document de l'onglet (`is_for_main_frame`, méthode GET) | **Contourné** : `request_navigation` ne dit pas si la navigation vise l'onglet ou un `<iframe>`, et refuser puis recharger l'URL nettoyée aurait envoyé l'onglet vers l'adresse d'un `<iframe>` de pub. Veloquin répond à la place, sans réseau, une page vide qui fait `location.replace(adresse nettoyée)` : couvre liens, formulaires GET et `location =`, sans entrée dans l'historique (Précédent revient à la page d'avant, vérifié). La barre, les favoris et l'adresse de départ sont nettoyés avant le chargement. **Limite** : les redirections HTTP ne sont pas nettoyées, car dans Servo 0.8 une requête redirigée arrive avec l'adresse d'**origine** (`WebResourceRequest::url` vient de `Request::url()`, la première adresse de la liste, au lieu de `current_url()`), donc sans l'adresse de destination. Bogue à signaler à Servo. |
+| Nettoyer les paramètres de pistage des liens | `load_web_resource` sur le document de l'onglet (`is_for_main_frame`, méthode GET) | **Contourné** : `request_navigation` ne dit pas si la navigation vise l'onglet ou un `<iframe>`, et refuser puis recharger l'URL nettoyée aurait envoyé l'onglet vers l'adresse d'un `<iframe>` de pub. Veloquin répond à la place, sans réseau, une page vide qui fait `location.replace(adresse nettoyée)` : couvre liens, formulaires GET et `location =`, sans entrée dans l'historique (Précédent revient à la page d'avant, vérifié). La barre, les favoris et l'adresse de départ sont nettoyés avant le chargement. **Limite** : les redirections HTTP ne sont pas nettoyées, car dans Servo 0.8 une requête redirigée arrive avec l'adresse d'**origine** (`WebResourceRequest::url` vient de `Request::url()`, la première adresse de la liste, au lieu de `current_url()`), donc sans l'adresse de destination. Bogue à signaler à Servo. **Levé en P5** : la copie modifiée de `servo-net` passe chaque adresse de redirection par le filtre de Veloquin (`vendor/README.md`). |
 | Filtres cosmétiques (masquer les emplacements de pub) | `WebView::evaluate_javascript(script, rappel)` à `LoadStatus::HeadParsed` puis `Complete` | **Existe** (point ouvert de la spec levé). Le script ajoute un `<style>` avec les sélecteurs propres au site et renvoie les classes et identifiants présents ; Veloquin y répond par les règles génériques qui les visent (`hidden_class_id_selectors`). Une règle par sélecteur : un sélecteur que Servo ne comprend pas n'invalide pas les autres. **Piège** : appeler `evaluate_javascript` depuis le rappel d'un autre `evaluate_javascript` fait paniquer Servo (`RefCell` déjà emprunté) ; le second script attend le tour de boucle suivant (`crates/app/src/blocking.rs`). Le `UserContentManager` de Servo 0.8 (`add_script`, `add_stylesheet`) existe aussi, mais il est global et ne s'applique qu'au rechargement suivant : il ne convient pas à des règles qui dépendent du site. Les scriptlets anti-adblock ne sont pas injectés en v1.0 (ils demandent les ressources de uBlock Origin). |
 
 Les listes ne passent jamais par le réseau de Servo : elles sont téléchargées
@@ -89,16 +89,20 @@ cache effacé à chaque fermeture.
 | `shutdown()` du `WebView` fantôme | P3 | Pas de méthode. Un `WebView` est détruit quand sa dernière poignée est lâchée (`notify_closed`). | **Fait en 0.5.0** : poignée lâchée au tour suivant, délai de 30 s (crates/app/src/ghost.rs). |
 | Attribut `download`, adresses `blob:` | P3 | Ignorés : Servo navigue vers l'adresse. Pas de canal page → application, sauf `show_console_message`. `UserContentManager` injecte un script au début de chaque page. | **Fait en 0.5.0** : script injecté, messages `console.log` à préfixe secret (crates/app/src/page_files.rs). |
 | Cache HTTP en RAM, taille bornée | P5 | Préférences `network_http_cache_size`, `network_http_cache_disabled` ; `NetworkManager::clear_cache()` | Existe (cache en mémoire). |
-| Cookies tiers bloqués | P5 | Aucune préférence trouvée ; `SiteDataManager` sait lister et effacer les cookies. | **À étudier** : `load_web_resource` ne peut pas retirer un en-tête `Cookie`. Patch Servo possible. |
+| Cookies tiers bloqués | P5 | Aucune préférence trouvée ; `SiteDataManager` sait lister et effacer les cookies ; `load_web_resource` ne peut pas retirer un en-tête `Cookie`. | **Fait en P5** par une copie modifiée de `servo-net` (`[patch.crates-io]`, `vendor/README.md`) : une requête vers un autre site que la page part sans cookies ni identifiants, ses `Set-Cookie` sont ignorés. Le site de la page vient de `RequestClient::network_partition_key`, ou de la dernière navigation de premier niveau du WebView. |
+| Referer | P5 | Aucune préférence ; Servo applique la politique de la page (`strict-origin-when-cross-origin` par défaut). | **Fait en P5** dans la copie de `servo-net` : jamais envoyé à une autre origine, même après une redirection. |
+| Accept-Language | P5 | Préférence `intl_locale_override` (lue une fois, au premier chargement) | **Fait en P5** : « fr » ou « en », la langue de l'interface, sans région. |
 | User-Agent propre à Veloquin | P1 | Préférence `user_agent` | **Fait en P1** : Servo 0.8 annonce par défaut « rv:153.0 … Firefox/153.0 ». Veloquin envoie « Mozilla/5.0 (plateforme) Servo/0.8.0 Veloquin/version ». |
 | Avertissement http | Rien côté Servo : `url.scheme() == "http"` | « Non sécurisé » en orange au début de la barre pour toute page en http, en particulier après le repli automatique d'un https deviné qui a échoué (décision de ChatCarbo). |
 | Zoom de la page (− et +, Ctrl+=/−/0) | `WebView::set_page_zoom(f32)`, `WebView::page_zoom()` | Existe. Paliers de 50 % à 300 % (`veloquin_core::zoom`). Le zoom reste le même d'une page à l'autre pendant la session et n'est pas enregistré. |
 | Anti-fingerprinting | après v1 | Rien dans l'API d'embedding | Fork nécessaire (décision fin P2) |
 | Tout oublier à la bascule vers la WebView de secours | P2b | `servo.site_data_manager()` : `site_data(StorageType::all())`, `clear_site_data(..)`, `clear_cookies(None)` ; `servo.network_manager().clear_cache()` | **Fait en P2b** (`AppState::forget_servo_data`). Voir docs/webview.md. |
 
-## Écritures disque repérées dans Servo 0.8.0 (pour P5)
+## Écritures disque de Servo 0.8.0 (P5)
 
-Lu dans le code source, pas encore mesuré :
+Lu dans le code source, puis vérifié sous Linux avec
+`tools/check-disk-writes.sh` (strace) et, sous Windows, avec
+`tools/check-disk-writes.ps1` :
 
 - **`temporary_storage: true` est un piège.** Avec la préférence
   `network_http_disk_cache` vide (défaut), Servo crée alors un cache HTTP
@@ -106,9 +110,16 @@ Lu dans le code source, pas encore mesuré :
   (`servo-net`, `disk_cache.rs`, `storage_dir()`), et avec un chemin
   explicite il désactive le cache. Veloquin le laisse donc à `false` et
   donne son propre chemin, effacé au démarrage et à la fermeture.
-- **Stockage web (IndexedDB, etc.).** Sans `config_dir`, `servo-storage`
-  crée un dossier temporaire `clientstorage` qui est supprimé presque
-  aussitôt (`client_storage.rs`), Servo se rabattant alors sur une base
-  SQLite en mémoire. Il reste une écriture brève dans `%TEMP%`. À vérifier
-  en P5 avec le test de surveillance du système de fichiers prévu par la
-  roadmap, et à corriger par un patch si besoin.
+- **Registres de stockage (`servo-storage`).** Sans `config_dir`,
+  `ClientStorage` et `CacheStorage` créaient chacun un dossier temporaire
+  dans `%TEMP%` (avec une base SQLite `reg.sqlite` pour le premier), supprimé
+  aussitôt, mais pas sous Windows si SQLite l'avait déjà ouvert. **Corrigé
+  en P5** dans la copie de `servo-storage` : registres en mémoire, aucun
+  dossier.
+- **IndexedDB** écrirait ses bases dans des dossiers créés par
+  `ClientStorage`, même sans profil (et, avec le registre en mémoire, dans
+  un dossier `bottles` relatif au dossier courant). Désactivé par défaut
+  dans Servo 0.8 : Veloquin verrouille `dom_indexeddb_enabled` et
+  `dom_serviceworker_enabled` à `false`.
+- `localStorage` et `sessionStorage` : SQLite en mémoire sans `config_dir`
+  (`webstorage/engines/sqlite.rs`).

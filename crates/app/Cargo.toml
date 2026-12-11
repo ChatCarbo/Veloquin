@@ -21,6 +21,9 @@ veloquin-adblock.workspace = true
 veloquin-download.workspace = true
 veloquin-webview.workspace = true
 servo.workspace = true
+# Pile réseau de Servo (copie modifiée, vendor/servo-net) : filtre des
+# redirections. Bibliothèque nommée `net`.
+servo-net.workspace = true
 # Type `Destination` des requêtes Servo (non réexporté par Servo 0.8) :
 # même version que celle de Servo, sinon le type diffère et la compilation
 # échoue (voulu : à revoir à chaque montée de Servo).

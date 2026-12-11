@@ -246,8 +246,21 @@ impl AppState {
             // version ne l'active pas en silence.
             dom_webrtc_enabled: false,
             dom_webrtc_transceiver_enabled: false,
+            // IndexedDB écrirait ses bases sur disque même sans dossier de
+            // profil (dossiers créés par servo-storage). Coupé par défaut
+            // dans Servo 0.8 : verrouillé, comme les service workers, qui
+            // survivent à la page.
+            dom_indexeddb_enabled: false,
+            dom_serviceworker_enabled: false,
+            // Accept-Language suit la langue de l'interface, une seule
+            // langue sans région (« fr » ou « en ») : moins distinctif que
+            // la locale complète du système.
+            intl_locale_override: language.to_owned(),
             ..Preferences::default()
         };
+        // Redirections HTTP : paramètres de pistage retirés de l'adresse
+        // suivie (filtre ajouté à la copie de servo-net, vendor/README.md).
+        net::veloquin::set_redirect_filter(veloquin_adblock::clean_url);
         let filters_waker = waker.clone_box();
         let fallback_waker = waker.clone_box();
         let downloads_waker = waker.clone_box();
@@ -1404,9 +1417,10 @@ impl WebViewDelegate for AppState {
                     .navigation(request.url.as_url(), request.method.as_str());
             }
             // La page elle-même n'est jamais bloquée, mais un lien porteur de
-            // paramètres de pistage est nettoyé. Les redirections HTTP ne le
-            // sont pas : Servo 0.8 donne alors l'adresse d'origine, pas celle
-            // de destination (docs/servo-api.md).
+            // paramètres de pistage est nettoyé. Les redirections HTTP sont
+            // nettoyées plus bas, dans la pile réseau (filtre posé au
+            // démarrage, vendor/servo-net) : Servo 0.8 donne ici l'adresse
+            // d'origine, pas celle de destination (docs/servo-api.md).
             if request.method.as_str() == "GET"
                 && let Some(cleaned) = veloquin_adblock::clean_url(request.url.as_url())
             {
