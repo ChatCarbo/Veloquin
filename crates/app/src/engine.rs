@@ -61,6 +61,17 @@ impl Engine for ServoPage {
         self.0.set_focused(focused);
     }
 
+    fn set_hidden(&self, hidden: bool) {
+        // Servo met alors la page en veille : minuteurs JS ralentis à la
+        // préférence `js_timers_minimum_duration` (1 s), animations CSS et
+        // requestAnimationFrame arrêtés, plus aucune image produite.
+        if hidden {
+            self.0.hide();
+        } else {
+            self.0.show();
+        }
+    }
+
     fn run_script(&self, script: String, callback: ScriptCallback) {
         self.0.evaluate_javascript(script, move |result| {
             callback(match result {

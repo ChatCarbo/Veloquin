@@ -47,6 +47,8 @@ pub struct UiLayer {
     pub ui: VeloquinUi,
     pixels: RefCell<Vec<PremultipliedRgbaColor>>,
     size: std::cell::Cell<PhysicalSize>,
+    /// La barre avait le clavier quand la fenêtre l'a perdu.
+    bar_was_focused: std::cell::Cell<bool>,
 }
 
 impl UiLayer {
@@ -74,6 +76,7 @@ impl UiLayer {
             ui,
             pixels: RefCell::new(Vec::new()),
             size: std::cell::Cell::new(PhysicalSize::new(0, 0)),
+            bar_was_focused: std::cell::Cell::new(false),
         })
     }
 
@@ -143,6 +146,25 @@ impl UiLayer {
             return Some(Duration::from_millis(16));
         }
         slint::platform::duration_until_next_timer_update()
+    }
+
+    /// La fenêtre gagne ou perd le clavier (Alt+Tab, clic ailleurs). Fenêtre
+    /// inactive, le curseur de la barre ne clignote plus : plus aucun
+    /// réveil deux fois par seconde pour le redessiner (phase P4). La barre
+    /// retrouve le clavier au retour, sans changer la sélection.
+    pub fn set_active(&self, active: bool) {
+        if active {
+            self.ui.set_keep_selection(self.bar_was_focused.get());
+        } else {
+            self.bar_was_focused.set(self.ui.get_bar_focused());
+        }
+        self.window
+            .dispatch_event(WindowEvent::WindowActiveChanged(active));
+        if active && !self.ui.get_bar_focused() {
+            // La barre a été quittée entre-temps (clic dans la page) : le
+            // prochain clic dans la barre resélectionne tout, comme d'habitude.
+            self.ui.set_keep_selection(false);
+        }
     }
 
     pub fn pointer_moved(&self, x: f64, y: f64) {

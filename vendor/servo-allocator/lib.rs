@@ -152,10 +152,15 @@ mod platform {
     }
 }
 
-#[cfg(all(not(windows), not(jemalloc_enabled)))]
+// Veloquin : sans jemalloc, mimalloc sur toutes les plateformes (Windows,
+// Linux, Android) au lieu de l'allocateur du système (phase P4, énergie).
+// Les deux modules d'origine (`System` + `malloc_usable_size` hors Windows,
+// `System` + `HeapSize` sous Windows) sont remplacés par celui-ci.
+#[cfg(not(jemalloc_enabled))]
 mod platform {
-    pub use std::alloc::System as Allocator;
     use std::os::raw::c_void;
+
+    pub use mimalloc::MiMalloc as Allocator;
 
     /// Get the size of a heap block.
     ///
@@ -163,58 +168,19 @@ mod platform {
     ///
     /// Passing a non-heap allocated pointer to this function results in undefined behavior.
     pub unsafe extern "C" fn usable_size(ptr: *const c_void) -> usize {
-        #[cfg(target_vendor = "apple")]
-        unsafe {
-            let size = libc::malloc_size(ptr);
-            #[cfg(feature = "allocation-tracking")]
-            crate::ALLOC.note_allocation(ptr, size);
-            size
-        }
-
-        #[cfg(not(target_vendor = "apple"))]
-        unsafe {
-            let size = libc::malloc_usable_size(ptr as *mut _);
-            #[cfg(feature = "allocation-tracking")]
-            crate::ALLOC.note_allocation(ptr, size);
-            size
-        }
+        // Veloquin : tout bloc du tas Rust vient de mimalloc (allocateur
+        // global ci-dessus), y compris ceux alignés : mi_usable_size suffit.
+        let size = unsafe { libmimalloc_sys::mi_usable_size(ptr) };
+        #[cfg(feature = "allocation-tracking")]
+        crate::ALLOC.note_allocation(ptr, size);
+        size
     }
 
+    /// Memory allocation APIs compatible with libc
     pub mod libc_compat {
-        pub use libc::{free, malloc, realloc};
-    }
-
-    pub fn heap_reports() -> Vec<crate::HeapReport> {
-        Vec::new()
-    }
-}
-
-#[cfg(windows)]
-mod platform {
-    pub use std::alloc::System as Allocator;
-    use std::os::raw::c_void;
-
-    use windows_sys::Win32::Foundation::FALSE;
-    use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapSize, HeapValidate};
-
-    /// Get the size of a heap block.
-    ///
-    /// # Safety
-    ///
-    /// Passing a non-heap allocated pointer to this function results in undefined behavior.
-    pub unsafe extern "C" fn usable_size(mut ptr: *const c_void) -> usize {
-        unsafe {
-            let heap = GetProcessHeap();
-
-            if HeapValidate(heap, 0, ptr) == FALSE {
-                ptr = *(ptr as *const *const c_void).offset(-1)
-            }
-
-            let size = HeapSize(heap, 0, ptr) as usize;
-            #[cfg(feature = "allocation-tracking")]
-            crate::ALLOC.note_allocation(ptr, size);
-            size
-        }
+        // Veloquin : FreeType (Linux) alloue par ici ; ses blocs sont
+        // mesurés par `usable_size`, donc ils doivent venir de mimalloc.
+        pub use libmimalloc_sys::{mi_free as free, mi_malloc as malloc, mi_realloc as realloc};
     }
 
     pub fn heap_reports() -> Vec<crate::HeapReport> {

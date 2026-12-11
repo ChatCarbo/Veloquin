@@ -233,6 +233,9 @@ export component VeloquinUi inherits Window {
     in property <int> notice-reason;
 
     out property <bool> bar-focused: input.has-focus;
+    // La barre retrouve le clavier au retour dans la fenêtre (Alt+Tab) :
+    // texte et sélection gardés tels quels, sans tout resélectionner.
+    in-out property <bool> keep-selection: false;
     // Hauteur utile, en pixels logiques : la rangée, plus les suggestions
     // quand elles sont ouvertes. Le reste de la fenêtre est la page web.
     out property <length> toolbar-height: Theme.toolbar-height;
@@ -483,8 +486,13 @@ export component VeloquinUi inherits Window {
                                 }
                                 changed has-focus => {
                                     if (self.has-focus) {
-                                        self.select-all();
+                                        if (root.keep-selection) {
+                                            root.keep-selection = false;
+                                        } else {
+                                            self.select-all();
+                                        }
                                     } else {
+                                        root.keep-selection = false;
                                         clip-area.scroll = 0px;
                                     }
                                 }

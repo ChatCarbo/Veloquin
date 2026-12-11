@@ -67,6 +67,17 @@ optional = true
 version = "0.6.1"
 optional = true
 
+# Veloquin : mimalloc comme allocateur global (phase P4, énergie), à la place
+# de l'allocateur du système. Hors jemalloc, que Veloquin n'active pas.
+[dependencies.mimalloc]
+version = "=0.1.52"
+default-features = false
+
+# Veloquin : mi_usable_size pour les mesures mémoire de Servo.
+[dependencies.libmimalloc-sys]
+version = "=0.1.49"
+features = ["extended"]
+
 [target.'cfg(target_env = "ohos")'.dependencies.libc]
 version = "0.2"
 

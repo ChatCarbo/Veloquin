@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- Page de test de tools/measure-energy.ps1 : minuteurs JS rapides,
+     animation CSS et requestAnimationFrame. Le titre donne le nombre de
+     minuteurs de 10 ms exécutés pendant la dernière seconde : environ 100
+     fenêtre visible, 1 fenêtre réduite (veille de la page, phase P4). -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>minuteurs 0/s</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 3em; }
+  .spin { width: 80px; height: 80px; background: #1fb5a8; border-radius: 12px;
+          animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #frames { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Veloquin : test d'énergie</h1>
+<p>Minuteurs de 10 ms par seconde : <strong id="ticks">0</strong>.
+   Images requestAnimationFrame par seconde : <strong id="frames">0</strong>.</p>
+<div class="spin"></div>
+<script>
+  let ticks = 0, frames = 0;
+  setInterval(() => { ticks++; }, 10);
+  (function frame() { frames++; requestAnimationFrame(frame); })();
+  setInterval(() => {
+    document.title = "minuteurs " + ticks + "/s";
+    document.getElementById("ticks").textContent = ticks;
+    document.getElementById("frames").textContent = frames;
+    ticks = 0; frames = 0;
+  }, 1000);
+</script>
+</body>
+</html>
