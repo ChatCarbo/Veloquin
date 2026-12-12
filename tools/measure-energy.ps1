@@ -54,6 +54,7 @@ if ($Journal) {
 
 Add-Type -Namespace Veloquin -Name User32 -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
+[DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr hWnd);
 "@
 $SW_MINIMIZE = 6
 $SW_RESTORE = 9
@@ -168,6 +169,9 @@ $visible = Measure-Load $run.Process
 $visibleTimers = Timer-Rate $run.Process
 $null = [Veloquin.User32]::ShowWindow($run.Process.MainWindowHandle, $SW_MINIMIZE)
 Start-Sleep -Seconds 3
+# La fenêtre est-elle vraiment réduite ? Sinon la mesure suivante ne dit
+# rien de la veille.
+$iconic = [Veloquin.User32]::IsIconic($run.Process.MainWindowHandle)
 $minimized = Measure-Load $run.Process
 $minimizedTimers = Timer-Rate $run.Process
 $null = [Veloquin.User32]::ShowWindow($run.Process.MainWindowHandle, $SW_RESTORE)
@@ -176,6 +180,7 @@ $restoredTimers = Timer-Rate $run.Process
 Stop-Veloquin $run.Process
 Add-Result "Page animée visible : minuteurs" $visibleTimers "/s" "~100/s" ($null -ne $visibleTimers -and $visibleTimers -gt 50)
 Add-Result "Page animée visible : processeur" ([math]::Round($visible.Cpu, 1)) "%" "-" $true
+Add-Result "Fenêtre vraiment réduite" $(if ($iconic) { "oui" } else { "non" }) "" "oui" $iconic
 Add-Result "Fenêtre réduite : minuteurs" $minimizedTimers "/s" "<= 1/s" ($null -ne $minimizedTimers -and $minimizedTimers -le 1)
 Add-Result "Fenêtre réduite : processeur" ([math]::Round($minimized.Cpu, 2)) "%" "~0 %" ($minimized.Cpu -lt 1)
 $gpuMin = if ($null -ne $minimized.Gpu) { [math]::Round($minimized.Gpu, 2) } else { $null }
