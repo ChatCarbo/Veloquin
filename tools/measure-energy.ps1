@@ -24,9 +24,12 @@
   mesure. Le premier lancement télécharge les listes de filtres : lancer
   Veloquin une fois avant.
 
+  Avec -Journal, Veloquin écrit son journal de diagnostic (tours de boucle,
+  dessins, veille) dans energy-journal.txt, à côté de ce script.
+
 .EXAMPLE
   .\measure-energy.ps1 -Exe ..\veloquin.exe
-  .\measure-energy.ps1 -Exe ..\veloquin.exe -Seconds 30
+  .\measure-energy.ps1 -Exe ..\veloquin.exe -Seconds 30 -Journal
 #>
 param(
     # Chemin de veloquin.exe.
@@ -34,12 +37,20 @@ param(
     # Durée de chaque mesure du processeur, en secondes.
     [int]$Seconds = 20,
     # Attente après l'ouverture d'une page, avant de mesurer.
-    [int]$Settle = 8
+    [int]$Settle = 8,
+    # Journal de diagnostic de Veloquin dans energy-journal.txt.
+    [switch]$Journal
 )
 
 $ErrorActionPreference = "Stop"
 $exePath = (Resolve-Path $Exe).Path
 $cores = [Environment]::ProcessorCount
+$version = (Get-Item $exePath).VersionInfo.ProductVersion
+$journalPath = Join-Path $PSScriptRoot "energy-journal.txt"
+if ($Journal) {
+    $env:RUST_LOG = "veloquin=debug"
+    Remove-Item $journalPath -ErrorAction SilentlyContinue
+}
 
 Add-Type -Namespace Veloquin -Name User32 -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
@@ -55,7 +66,13 @@ function Page-Url([string]$name) {
 # fenêtre, en millisecondes.
 function Start-Veloquin([string]$url) {
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $process = Start-Process -FilePath $exePath -ArgumentList "`"$url`"" -PassThru
+    if ($Journal) {
+        # Une session par fichier : on garde la dernière (page animée).
+        $process = Start-Process -FilePath $exePath -ArgumentList "`"$url`"" -PassThru `
+            -RedirectStandardError $journalPath
+    } else {
+        $process = Start-Process -FilePath $exePath -ArgumentList "`"$url`"" -PassThru
+    }
     while ($process.MainWindowHandle -eq 0 -and $watch.ElapsedMilliseconds -lt 30000) {
         Start-Sleep -Milliseconds 10
         $process.Refresh()
@@ -111,7 +128,10 @@ function Add-Result([string]$name, $value, [string]$unit, [string]$target, [bool
     })
 }
 
-Write-Host "Veloquin : $exePath ($cores cœurs logiques)"
+Write-Host "Veloquin $version : $exePath ($cores cœurs logiques)"
+if (-not $version -or [version]($version -replace '[^0-9.].*$', '') -lt [version]"0.7.0") {
+    Write-Warning "Cet exécutable n'est pas la 0.7.0 ou plus récente : la veille de la page n'y existe pas. Vérifier le chemin donné à -Exe."
+}
 
 # 1. Démarrage et page vierge.
 Write-Host "Page vierge..."
@@ -163,4 +183,5 @@ Add-Result "Fenêtre réduite : carte graphique" $gpuMin "%" "0 %" ($null -ne $g
 Add-Result "Fenêtre restaurée : minuteurs" $restoredTimers "/s" "~100/s" ($null -ne $restoredTimers -and $restoredTimers -gt 50)
 
 $results | Format-Table -AutoSize
-Write-Host "Processeur en % d'un cœur. Copier ce tableau dans la PR pour garder la trace des mesures."
+Write-Host "Veloquin $version. Processeur en % d'un cœur. Copier ce tableau dans la PR pour garder la trace des mesures."
+if ($Journal) { Write-Host "Journal de la page animée : $journalPath" }

@@ -22,10 +22,18 @@ use std::panic::PanicHookInfo;
 pub fn attach_console_for_logs() {
     #[cfg(windows)]
     if std::env::var_os("RUST_LOG").is_some() {
-        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
-        // SAFETY : simple appel système, sans pointeur.
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE,
+        };
+        // SAFETY : simples appels système, sans pointeur.
         unsafe {
-            AttachConsole(ATTACH_PARENT_PROCESS);
+            // Sortie d'erreur déjà redirigée (par exemple vers un fichier par
+            // tools/measure-energy.ps1 -Journal) : on la garde.
+            let stderr = GetStdHandle(STD_ERROR_HANDLE);
+            if stderr.is_null() || stderr == INVALID_HANDLE_VALUE {
+                AttachConsole(ATTACH_PARENT_PROCESS);
+            }
         }
     }
 }
