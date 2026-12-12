@@ -1,7 +1,8 @@
 # Copies modifiées de crates de Servo 0.8.0
 
-Veloquin ne forke pas Servo. Pour la confidentialité (phase P5), deux crates
-de Servo 0.8.0 sont remplacées par une copie modifiée, déclarée dans
+Veloquin ne forke pas Servo. Trois crates de Servo 0.8.0 sont remplacées par
+une copie modifiée : deux pour la confidentialité (phase P5), une pour
+l'énergie (phase P4). Elles sont déclarées dans
 `[patch.crates-io]` du `Cargo.toml` racine. Tout le reste de Servo vient de
 crates.io, sans changement.
 
@@ -35,6 +36,17 @@ RAM et ne sont jamais envoyés par HTTP en contexte tiers.
 | Changement | Où | Pourquoi |
 | :--- | :--- | :--- |
 | Aucun dossier temporaire sans profil | `client_storage.rs` et `cache_storage.rs`, `new` | Sans `config_dir`, Servo créait un dossier dans `%TEMP%` à chaque lancement, avec une base SQLite, puis le supprimait aussitôt. Sous Windows, la suppression échoue si SQLite a déjà ouvert sa base : le dossier restait. Veloquin garde ces registres en mémoire. |
+
+## servo-allocator (allocateur global)
+
+| Changement | Où | Pourquoi |
+| :--- | :--- | :--- |
+| mimalloc comme allocateur global | `lib.rs`, module `platform` hors jemalloc ; `Cargo.toml` | Spec, phase P4 : allocations courtes plus rapides, typiques de Servo. `servo-allocator` déclare lui-même le `#[global_allocator]` (l'allocateur du système sous Windows) : un second dans Veloquin ne compilerait pas. Les deux modules d'origine (Windows et autres) sont remplacés par un seul, sur toutes les plateformes. |
+| Taille des blocs par `mi_usable_size` | `usable_size` | Les mesures mémoire de Servo demandent la taille de blocs du tas Rust, qui viennent désormais de mimalloc. `HeapSize` (Windows) ou `malloc_usable_size` (Linux) planteraient sur ces blocs. |
+| `libc_compat` vers mimalloc | `platform::libc_compat` | FreeType (Linux, Android) alloue par ces fonctions et mesure ses blocs avec `usable_size` : les deux doivent venir du même allocateur. |
+
+Versions figées : `mimalloc =0.1.52` (mimalloc 3) et `libmimalloc-sys
+=0.1.49`, licence MIT.
 
 ## À la prochaine montée de Servo
 

@@ -15,7 +15,7 @@ exclude = ["vendor"]
 default-members = ["crates/app"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MPL-2.0"
@@ -58,8 +58,10 @@ strip = "debuginfo"
 opt-level = 2
 debug = false
 
-# Confidentialité (P5) : deux crates de Servo 0.8.0 remplacées par des copies
-# modifiées, sans fork de tout Servo. Changements listés dans vendor/README.md.
+# Trois crates de Servo 0.8.0 remplacées par des copies modifiées, sans fork
+# de tout Servo : servo-net et servo-storage pour la confidentialité (P5),
+# servo-allocator pour mimalloc (P4). Changements listés dans vendor/README.md.
 [patch.crates-io]
 servo-net = { path = "vendor/servo-net" }
 servo-storage = { path = "vendor/servo-storage" }
+servo-allocator = { path = "vendor/servo-allocator" }

@@ -62,6 +62,10 @@ pub trait Engine {
     fn set_zoom(&self, zoom: f32);
     /// Donne (ou retire) le clavier à la page.
     fn set_focused(&self, focused: bool);
+    /// Fenêtre réduite (`true`) ou de nouveau visible (`false`) : la page
+    /// passe en veille, minuteurs JS ralentis à 1 Hz, plus d'animation ni
+    /// de rendu (phase P4, énergie).
+    fn set_hidden(&self, hidden: bool);
     /// Exécute un script dans la page (filtres cosmétiques). `callback` est
     /// appelé au plus une fois : avec le résultat, ou avec `None` si le
     /// script échoue, y compris quand le moteur le refuse d'emblée. Il peut

@@ -732,6 +732,29 @@ impl Engine for Inner {
         }
     }
 
+    fn set_hidden(&self, hidden: bool) {
+        // WebView2 cachée : Chromium ralentit lui-même les minuteurs de la
+        // page (1 Hz) et ne dessine plus. On lui demande en plus de rendre
+        // le plus de mémoire possible au système tant qu'elle est cachée.
+        if let Err(error) = self.webview.set_visible(!hidden) {
+            log::debug!("WebView2 : visibilité non changée : {error}");
+        }
+        let level = if hidden {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        let core = self.webview.webview();
+        // ICoreWebView2_19 : runtime WebView2 118 ou plus récent.
+        // SAFETY : appel COM sur le thread de la WebView.
+        let result = core
+            .cast::<ICoreWebView2_19>()
+            .and_then(|core| unsafe { core.SetMemoryUsageTargetLevel(level) });
+        if let Err(error) = result {
+            log::debug!("WebView2 : niveau de mémoire non changé : {error}");
+        }
+    }
+
     fn run_script(&self, script: String, callback: ScriptCallback) {
         // Le résultat arrive encodé en JSON : une chaîne est entre guillemets.
         // Appel COM direct : wry demande un rappel `Send`, inutile ici (le

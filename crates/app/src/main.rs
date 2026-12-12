@@ -162,6 +162,13 @@ struct AppState {
     resize_edge: Cell<Option<ResizeDirection>>,
     /// Servo a une nouvelle image à peindre.
     page_dirty: Cell<bool>,
+    /// Fenêtre réduite ou entièrement couverte : page en veille, plus aucun
+    /// dessin ni réveil pour l'interface (phase P4, énergie).
+    hidden: Cell<bool>,
+    /// Fenêtre entièrement couverte (X11) : compte avec la réduction.
+    occluded: Cell<bool>,
+    /// Compteurs de la boucle, journalisés en `debug` (diagnostic P4).
+    stats: LoopStats,
     exit_requested: Cell<bool>,
     /// Dernier clic sur une zone vide de la rangée, pour le double-clic.
     last_drag_press: Cell<Option<Instant>>,
@@ -315,6 +322,9 @@ impl AppState {
             pointer_on_ui: Cell::new(false),
             resize_edge: Cell::new(None),
             page_dirty: Cell::new(false),
+            hidden: Cell::new(false),
+            occluded: Cell::new(false),
+            stats: LoopStats::default(),
             exit_requested: Cell::new(false),
             last_drag_press: Cell::new(None),
             https_guess: RefCell::new(None),
@@ -425,6 +435,9 @@ impl AppState {
             .user_content_manager(self.user_content.clone())
             .build();
         self.tabs.set_page(webview.clone());
+        if self.hidden.get() {
+            webview.hide();
+        }
         self.show_url(&url);
         if focus_bar {
             self.ui().invoke_focus_bar();
@@ -586,7 +599,23 @@ impl AppState {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.redraw(),
-            WindowEvent::Resized(size) => self.resized(size),
+            WindowEvent::Resized(size) => {
+                log::debug!(
+                    "taille de la fenêtre : {}x{}, réduite : {:?}",
+                    size.width,
+                    size.height,
+                    self.window.is_minimized()
+                );
+                self.update_hidden();
+                self.resized(size);
+            }
+            // Fenêtre entièrement couverte par une autre (X11, macOS) :
+            // winit ne le signale pas sous Windows, où seule la réduction
+            // compte.
+            WindowEvent::Occluded(occluded) => {
+                self.occluded.set(occluded);
+                self.update_hidden();
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.ui.set_scale_factor(scale_factor as f32);
                 if let Some(page) = self.tabs.page() {
@@ -602,6 +631,8 @@ impl AppState {
                 }
             }
             WindowEvent::Focused(focused) => {
+                self.ui.set_active(focused);
+                self.window.request_redraw();
                 let bar_focused = self.ui().get_bar_focused();
                 if let Some(page) = self.tabs.page() {
                     page.set_focused(focused && !bar_focused);
@@ -669,13 +700,19 @@ impl AppState {
     }
 
     fn redraw(&self) {
+        // Rien à l'écran : on ne dessine pas. Tout est redessiné au retour.
+        if self.hidden.get() {
+            return;
+        }
         if let Err(error) = self.window_context.make_current() {
             log::error!("make_current a échoué : {error:?}");
             return;
         }
+        self.stats.redraws.set(self.stats.redraws.get() + 1);
         if self.page_dirty.replace(false)
             && let Some(page) = self.tabs.page()
         {
+            self.stats.paints.set(self.stats.paints.get() + 1);
             page.paint();
         }
         let size = self.window.inner_size();
@@ -703,6 +740,37 @@ impl AppState {
             &self.page_context,
             self.ui.toolbar_height(),
         );
+    }
+
+    /// Fenêtre réduite ou couverte (`true`), ou de nouveau visible : met la
+    /// page en veille ou la réveille, quel que soit le moteur. La WebView
+    /// fantôme (téléchargements) n'est pas touchée : elle travaille hors
+    /// écran.
+    /// Réduite ou couverte ? Vérifié à chaque événement de taille et à la
+    /// fin de chaque tour de boucle : sous Windows, l'état réduit se lit
+    /// directement (`IsIconic`), sans dépendre de l'ordre des messages.
+    fn update_hidden(&self) {
+        let minimized = self.window.is_minimized() == Some(true);
+        self.set_hidden(minimized || self.occluded.get());
+    }
+
+    fn set_hidden(&self, hidden: bool) {
+        if self.hidden.replace(hidden) == hidden {
+            return;
+        }
+        log::info!(
+            "fenêtre {} : page {}",
+            if hidden { "cachée" } else { "visible" },
+            if hidden { "en veille" } else { "réveillée" }
+        );
+        if let Some(page) = self.engine() {
+            page.set_hidden(hidden);
+        }
+        if !hidden {
+            // L'image de la page a pu être retirée pendant la veille.
+            self.page_dirty.set(true);
+            self.window.request_redraw();
+        }
     }
 
     /// Point de la page sous le pointeur : la page commence sous la rangée.
@@ -897,6 +965,7 @@ impl AppState {
     /// Un tour de boucle : Servo, l'auxiliaire des nouvelles fenêtres, le
     /// blocage pub, les événements de la WebView de secours.
     fn turn(&self) {
+        self.stats.turns.set(self.stats.turns.get() + 1);
         self.servo.spin_event_loop();
         self.tabs.collect_popup();
         let page = self.engine();
@@ -955,7 +1024,14 @@ impl AppState {
 
     /// Prochain réveil pour l'interface (curseur qui clignote, animation).
     fn next_wakeup(&self) -> Option<Instant> {
-        let ui = self.ui.next_wakeup().map(|delay| Instant::now() + delay);
+        // Fenêtre cachée : l'indicateur de chargement et le curseur de la
+        // barre ne réveillent plus la boucle. Les minuteurs de Slint
+        // rattrapent leur retard au retour.
+        let ui = if self.hidden.get() {
+            None
+        } else {
+            self.ui.next_wakeup().map(|delay| Instant::now() + delay)
+        };
         // Fin du délai de la WebView fantôme.
         match (ui, self.ghost.deadline()) {
             (Some(ui), Some(ghost)) => Some(ui.min(ghost)),
@@ -1009,6 +1085,9 @@ impl AppState {
                     self.fallback_hooks(),
                 ) {
                     Ok(view) => {
+                        if self.hidden.get() {
+                            view.set_hidden(true);
+                        }
                         *self.fallback.borrow_mut() = Some(Rc::new(view));
                         if self.popup.borrow().is_none() {
                             match SuggestionPopup::new(event_loop, &self.window) {
@@ -1311,7 +1390,15 @@ impl AppState {
 
 impl WebViewDelegate for AppState {
     fn notify_new_frame_ready(&self, _: WebView) {
+        self.stats.frames.set(self.stats.frames.get() + 1);
         self.page_dirty.set(true);
+        // Fenêtre cachée : pas de dessin. Servo redemande une image à
+        // chaque tour tant que `paint` n'est pas appelé : demander un dessin
+        // ici ferait tourner la boucle à vide (un cœur à 100 %, vu en P4).
+        // L'image est peinte au retour de la fenêtre (`set_hidden`).
+        if self.hidden.get() {
+            return;
+        }
         self.window.request_redraw();
     }
 
@@ -1559,6 +1646,10 @@ impl ApplicationHandler<WakerEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let App::Running(state) = self {
+            state.update_hidden();
+            state
+                .stats
+                .report(state.hidden.get(), state.ui().get_loading());
             event_loop.set_control_flow(match state.next_wakeup() {
                 Some(when) => ControlFlow::WaitUntil(when),
                 None => ControlFlow::Wait,
@@ -1588,6 +1679,41 @@ impl ApplicationHandler<WakerEvent> for App {
         cache::wipe();
         // Les processus de WebView2 se ferment un peu après la WebView.
         veloquin_webview::wipe_data(Duration::from_secs(3));
+    }
+}
+
+/// Ce que fait la boucle, compté pour le journal `debug` : une page
+/// statique ne doit produire ni tours, ni dessins (diagnostic P4).
+#[derive(Default)]
+struct LoopStats {
+    turns: Cell<u32>,
+    redraws: Cell<u32>,
+    paints: Cell<u32>,
+    frames: Cell<u32>,
+    since: Cell<Option<Instant>>,
+}
+
+impl LoopStats {
+    /// Au plus une ligne toutes les 5 s, seulement en `RUST_LOG=veloquin=debug`.
+    fn report(&self, hidden: bool, loading: bool) {
+        if !log::log_enabled!(log::Level::Debug) {
+            return;
+        }
+        let since = *self.since.get().get_or_insert_with(Instant::now);
+        self.since.set(Some(since));
+        let elapsed = since.elapsed();
+        if elapsed < Duration::from_secs(5) {
+            return;
+        }
+        log::debug!(
+            "boucle, {:.1} s : {} tours, {} dessins, {} peintures de la page, {} images de Servo ; cachée : {hidden}, chargement : {loading}",
+            elapsed.as_secs_f32(),
+            self.turns.take(),
+            self.redraws.take(),
+            self.paints.take(),
+            self.frames.take(),
+        );
+        self.since.set(Some(Instant::now()));
     }
 }
 

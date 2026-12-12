@@ -270,6 +270,9 @@ impl veloquin_core::Engine for SystemWebView {
     fn set_focused(&self, focused: bool) {
         self.engine().set_focused(focused);
     }
+    fn set_hidden(&self, hidden: bool) {
+        self.engine().set_hidden(hidden);
+    }
     fn run_script(&self, script: String, callback: veloquin_core::ScriptCallback) {
         self.engine().run_script(script, callback);
     }

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>État : en développement (version 0.6.0). Des builds de test Windows existent, pas encore prêt pour un usage quotidien.</strong>
+  <strong>État : en développement (version 0.7.0). Des builds de test Windows existent, pas encore prêt pour un usage quotidien.</strong>
 </p>
 
 <p align="center">
@@ -67,7 +67,8 @@ Veloquin avance phase par phase, une pull request par phase, chacune testée sou
 | P2 | Blocage des pubs et des pisteurs (EasyList, EasyPrivacy, nettoyage des liens) | Terminée (0.2.0) |
 | P2b | Moteur de secours (WebView2 via wry), icône « moteur », nouvelle charte claire | Terminée (0.3.0) |
 | P3 | Téléchargements avec reprise automatique, indicateur en cube, pop-up de fin ; liens `download`, fichiers fabriqués en JavaScript (`blob:`, `data:`), WebView fantôme pour les pages « votre téléchargement va commencer » | Terminée (0.5.0) |
-| P5 | Confidentialité : cookies tiers bloqués, Referer gardé dans l'origine de la page, redirections nettoyées, plus aucun dossier temporaire laissé par Servo, script qui vérifie que rien ne reste sur disque | En test (0.6.0) |
+| P5 | Confidentialité : cookies tiers bloqués, Referer gardé dans l'origine de la page, redirections nettoyées, plus aucun dossier temporaire laissé par Servo, script qui vérifie que rien ne reste sur disque | Terminée (0.6.0) |
+| P4 | Énergie : allocateur mimalloc, page mise en veille quand la fenêtre est réduite (minuteurs JS à 1 Hz, plus d'animation ni de dessin), script qui mesure démarrage, RAM, processeur et carte graphique | En test (0.7.0) |
 
 Viendront ensuite le reste de la v1.0 sous Windows, le portage Linux, puis Android.
 
@@ -92,7 +93,7 @@ cargo build --release
 
 La première compilation construit Servo et prend du temps. Chaque pull request compile aussi un binaire Windows sur GitHub Actions, disponible dans les artefacts du run.
 
-La version de Servo et les API de Servo utilisées par Veloquin sont suivies dans [docs/servo-api.md](docs/servo-api.md), le moteur de secours est décrit dans [docs/webview.md](docs/webview.md), et la confidentialité (ce qui reste en RAM, ce qui est envoyé, comment vérifier que rien ne reste sur disque) dans [docs/privacy.md](docs/privacy.md).
+La version de Servo et les API de Servo utilisées par Veloquin sont suivies dans [docs/servo-api.md](docs/servo-api.md), le moteur de secours est décrit dans [docs/webview.md](docs/webview.md), la confidentialité (ce qui reste en RAM, ce qui est envoyé, comment vérifier que rien ne reste sur disque) dans [docs/privacy.md](docs/privacy.md), et l'énergie et la RAM (ce que fait Veloquin, comment le mesurer) dans [docs/energy.md](docs/energy.md).
 
 ## Organisation du dépôt
 

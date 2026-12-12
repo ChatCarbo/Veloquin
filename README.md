@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>Status: in development (version 0.6.0). Windows test builds are available, not ready for daily use yet.</strong>
+  <strong>Status: in development (version 0.7.0). Windows test builds are available, not ready for daily use yet.</strong>
 </p>
 
 <p align="center">
@@ -67,7 +67,8 @@ Veloquin is built phase by phase, one pull request per phase, each tested on Win
 | P2 | Ad and tracker blocking (EasyList, EasyPrivacy, link cleaning) | Done (0.2.0) |
 | P2b | Fallback engine (WebView2 through wry), engine icon, new light style guide | Done (0.3.0) |
 | P3 | Downloads with automatic resume, cube indicator, end popup; `download` links, JavaScript-made files (`blob:`, `data:`), ghost WebView for "your download will start" pages | Done (0.5.0) |
-| P5 | Privacy: third-party cookies blocked, Referer kept within the page's origin, redirects cleaned, no temporary folder left by Servo, a script that checks nothing stays on disk | In testing (0.6.0) |
+| P5 | Privacy: third-party cookies blocked, Referer kept within the page's origin, redirects cleaned, no temporary folder left by Servo, a script that checks nothing stays on disk | Done (0.6.0) |
+| P4 | Energy: mimalloc allocator, page put to sleep while the window is minimized (JS timers at 1 Hz, no animation, no drawing), a script that measures startup time, RAM, CPU and GPU | In testing (0.7.0) |
 
 Then come the remaining v1.0 work on Windows, the Linux port, and Android.
 
@@ -92,7 +93,7 @@ cargo build --release
 
 The first build compiles Servo and takes a long time. Each pull request also builds a Windows binary on GitHub Actions, available in the run's artifacts.
 
-The Servo version and the Servo APIs Veloquin relies on are tracked in [docs/servo-api.md](docs/servo-api.md), the fallback engine is described (in French) in [docs/webview.md](docs/webview.md), and privacy (what stays in RAM, what is sent, how to check nothing stays on disk) in [docs/privacy.md](docs/privacy.md).
+The Servo version and the Servo APIs Veloquin relies on are tracked in [docs/servo-api.md](docs/servo-api.md), the fallback engine is described (in French) in [docs/webview.md](docs/webview.md), privacy (what stays in RAM, what is sent, how to check nothing stays on disk) in [docs/privacy.md](docs/privacy.md), and energy and RAM (what Veloquin does, how to measure it) in [docs/energy.md](docs/energy.md).
 
 ## Project layout
 
