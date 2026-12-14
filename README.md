@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>Status: in development (version 0.6.0). Windows test builds are available, not ready for daily use yet.</strong>
+  <strong>Status: on hold since December 2026 (version 0.6.0). Windows test builds are available, not ready for daily use. Development will resume later.</strong>
 </p>
 
 <p align="center">

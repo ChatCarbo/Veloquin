@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>État : en développement (version 0.6.0). Des builds de test Windows existent, pas encore prêt pour un usage quotidien.</strong>
+  <strong>État : en pause depuis décembre 2026 (version 0.6.0). Des builds de test Windows existent, pas encore prêt pour un usage quotidien. Le développement reprendra plus tard.</strong>
 </p>
 
 <p align="center">
