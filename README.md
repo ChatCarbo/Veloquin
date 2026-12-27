@@ -1,3 +1,4 @@
+** Veloquin is no longer maintained. The code stays here for reference.
 <p align="center">
   <img src="assets/assetslogo.png" alt="Veloquin logo">
 </p>
