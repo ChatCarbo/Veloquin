@@ -1,3 +1,4 @@
+**Archived project (December 2026).
 <p align="center">
   <img src="assets/assetslogo.png" alt="Logo de Veloquin">
 </p>
