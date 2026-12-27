@@ -1,4 +1,4 @@
-**Archived project (December 2026).
+> **Archived project (December 2026).** Veloquin is no longer maintained. The code stays here for reference.
 <p align="center">
   <img src="assets/assetslogo.png" alt="Logo de Veloquin">
 </p>
